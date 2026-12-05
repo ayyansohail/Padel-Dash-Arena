@@ -1,18 +1,18 @@
 # Padel Dash & Arena backend
 
-Express and PostgreSQL backend for local development. Customers can register, sign in, browse courts and availability, and create a booking with a pending payment.
+Express and PostgreSQL backend for local development. Customers can register, sign in, browse courts and availability, create bookings, and manage their own reservations.
 
 ## Local setup
 
-Use Node.js 22+ and PostgreSQL 16+ with the `btree_gist` extension available. From this directory, create an empty database and apply the schema, migration, and sample courts once:
+Use Node.js 22+ and PostgreSQL 16+ with the `btree_gist` extension available. From this directory, create an empty database and apply the schema, migrations, and sample courts once:
 
 ```sh
 npm ci
 createdb -h 127.0.0.1 -U postgres padel_dash
-psql -h 127.0.0.1 -U postgres -d padel_dash -v ON_ERROR_STOP=1 -f schema.sql -f migrations/001_customer_sessions.sql -f seed.sql
+psql -h 127.0.0.1 -U postgres -d padel_dash -v ON_ERROR_STOP=1 -f schema.sql -f migrations/001_customer_sessions.sql -f migrations/002_customer_booking_cancellation.sql -f seed.sql
 ```
 
-For a database that already has the initial schema, apply only `migrations/001_customer_sessions.sql`. It retains existing accounts and bookings. The old seeded demo account has login disabled.
+For an existing database, apply only the migrations you have yet to run, in numeric order. If sign-in is already set up, apply `migrations/002_customer_booking_cancellation.sql`. The old seeded demo account has login disabled.
 
 Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm start` to serve the API at `http://127.0.0.1:3001`. During frontend development, the Next.js server can proxy `/api` to the local Express server.
 
@@ -24,13 +24,15 @@ Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm
 | POST | `/api/auth/login` | Validates credentials and returns `{ token, expiresAt, customer }` |
 | GET | `/api/courts` | Courts with hourly PKR rates and maintenance status |
 | GET | `/api/courts/:courtId/availability?operatingDate=YYYY-MM-DD` | Operating hours, court status, and occupied intervals |
+| GET | `/api/bookings` | Lists the signed-in customer's bookings, most recent start time first |
 | POST | `/api/bookings` | Requires a valid customer token. Returns a `Reserved` booking and a `Pending` payment with HTTP 201 |
+| POST | `/api/bookings/:bookingId/cancel` | Cancels an eligible booking owned by the signed-in customer and releases its slot |
 
 ### Register and sign in
 
 Send `fullName`, `email`, `phone`, and `password` to register. Use a Pakistani phone number in `+92` format with 10 digits after the country code and a password of 15–128 characters. A duplicate email or phone receives HTTP 409. Emails are matched case-insensitively.
 
-Then send `email` and `password` to log in. The customer response contains `customerId`, `fullName`, `email`, and `phone`. Send the returned token as `Authorization: Bearer <token>` when creating a booking. Tokens expire after 24 hours. A missing, invalid, or expired token receives HTTP 401.
+Then send `email` and `password` to log in. The customer response contains `customerId`, `fullName`, `email`, and `phone`. Send the returned token as `Authorization: Bearer <token>` on all booking requests. Tokens expire after 24 hours. A missing, invalid, or expired token receives HTTP 401.
 
 ### Create a booking
 
@@ -50,6 +52,12 @@ Send the following JSON with the authorization header. Replace the example opera
 
 The database calculates the price from the court rate and duration. Monetary values are decimal strings in PKR. Availability is a snapshot. PostgreSQL enforces conflicts when the booking is inserted, so a competing request receives HTTP 409. Back-to-back slots are allowed, and cancelled bookings release their slots. Reserved bookings continue to hold their slot until their status changes.
 
+### My Bookings and cancellation
+
+`GET /api/bookings` returns a JSON array with each booking's court, coach, operating date, times, status, total, payment details, and `can_cancel` flag. The list includes cancelled bookings for reference.
+
+Self-service cancellation is available for future `Reserved` bookings with a `Pending` payment. Send an empty POST to the cancel endpoint. A successful response contains `booking_id`, `status: "Cancelled"`, and `can_cancel: false`. The slot becomes available immediately. An unknown booking or a booking owned by another customer returns HTTP 404. An owned booking that is ineligible, including one already cancelled, returns HTTP 409.
+
 ## Integration test
 
-Set `TEST_DATABASE_URL` to a disposable PostgreSQL database where your role can create schemas and install `btree_gist`, then run `npm test`. The test creates and removes an isolated schema. It checks registration, login, booking ownership, expired sessions, overnight dates, concurrent requests, and payment rollback.
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL database where your role can create schemas and install `btree_gist`, then run `npm test`. The test creates and removes an isolated schema. It checks registration, login, ownership, expired sessions, overnight dates, booking and payment conflicts, cancellation eligibility, and slot reuse.

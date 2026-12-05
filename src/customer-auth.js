@@ -98,6 +98,7 @@ export function createCustomerAuth(pool) {
     });
 
     async function requireCustomer(req, res, next) {
+        res.set('Cache-Control', 'no-store');
         const authorization = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.get('Authorization') ?? '');
         if (authorization) {
             const { rows } = await pool.query(`
@@ -113,7 +114,7 @@ export function createCustomerAuth(pool) {
         }
 
         res.set('WWW-Authenticate', 'Bearer');
-        res.status(401).json({ error: 'Sign in to book a court.' });
+        res.status(401).json({ error: 'Sign in to continue.' });
     }
 
     return { router, requireCustomer };

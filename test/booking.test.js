@@ -8,7 +8,7 @@ import { createApp } from '../src/app.js';
 
 const connectionString = process.env.TEST_DATABASE_URL;
 
-test('customer authentication, overnight booking, concurrent conflicts, and payment atomicity', {
+test('authenticated bookings, cancellation, overnight slots, and payment integrity', {
     skip: connectionString ? false : 'Set TEST_DATABASE_URL to run the PostgreSQL integration test.',
 }, async (t) => {
     const namespace = 'booking_test_' + randomUUID().replaceAll('-', '');
@@ -30,6 +30,7 @@ test('customer authentication, overnight booking, concurrent conflicts, and paym
     await admin.query('CREATE SCHEMA ' + namespace);
     await pool.query(await readFile(new URL('../schema.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../migrations/001_customer_sessions.sql', import.meta.url), 'utf8'));
+    await pool.query(await readFile(new URL('../migrations/002_customer_booking_cancellation.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../seed.sql', import.meta.url), 'utf8'));
 
     server = createApp({ pool }).listen(0, '127.0.0.1');
@@ -68,9 +69,10 @@ test('customer authentication, overnight booking, concurrent conflicts, and paym
     assert.equal((await post('/api/auth/register', { ...credentials, email: 'duplicate@example.test' })).status, 409);
     assert.equal((await post('/api/auth/register', { ...credentials, password: 'too short' })).status, 400);
 
-    const otherRegistration = await post('/api/auth/register', {
+    const otherCredentials = {
         ...credentials, email: 'other@example.test', phone: '+923000000103',
-    });
+    };
+    const otherRegistration = await post('/api/auth/register', otherCredentials);
     assert.equal(otherRegistration.status, 201);
     const { customer: otherCustomer } = await otherRegistration.json();
 
@@ -86,12 +88,31 @@ test('customer authentication, overnight booking, concurrent conflicts, and paym
     assert.equal(signedInCustomer.customerId, customer.customerId);
     assert.match(token, /^[a-zA-Z0-9_-]{43}$/);
     assert.ok(Date.parse(expiresAt) > Date.now());
+    const otherLogin = await post('/api/auth/login', otherCredentials);
+    assert.equal(otherLogin.status, 200);
+    const { token: otherToken } = await otherLogin.json();
 
     const postBooking = (fields = {}, sessionToken = token) => post('/api/bookings', {
         courtId: 1, operatingDate, startTime: '23:30', durationMinutes: 90, ...fields,
     }, sessionToken);
+    const cancel = (bookingId, sessionToken = token) => post(
+        '/api/bookings/' + bookingId + '/cancel', {}, sessionToken,
+    );
+    const list = async (sessionToken) => {
+        const response = await fetch(baseUrl + '/api/bookings', {
+            headers: { Authorization: 'Bearer ' + sessionToken },
+        });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        return response.json();
+    };
+    const markPaid = (paymentId) => pool.query(
+        "UPDATE payment SET payment_status = 'Paid', payment_date = CURRENT_DATE WHERE payment_id = $1",
+        [paymentId],
+    );
     assert.equal((await postBooking({}, null)).status, 401);
     assert.equal((await postBooking({}, 'x'.repeat(43))).status, 401);
+    assert.equal((await fetch(baseUrl + '/api/bookings')).status, 401);
 
     const overnight = await postBooking({ customerId: otherCustomer.customerId });
     const booking = await overnight.json();
@@ -119,27 +140,93 @@ test('customer authentication, overnight booking, concurrent conflicts, and paym
     assert.equal((await postBooking({ startTime: '03:00', durationMinutes: 60 })).status, 201);
     assert.equal((await postBooking({ operatingDate: '2099-02-30' })).status, 400);
 
-    const simultaneous = await Promise.all([
-        postBooking({ courtId: 2 }),
-        postBooking({ courtId: 2, startTime: '00:00', durationMinutes: 60 }),
-    ]);
+    const competingSlots = [{ courtId: 2 }, { courtId: 2, startTime: '00:00', durationMinutes: 60 }];
+    const simultaneous = await Promise.all(competingSlots.map((slot) => postBooking(slot)));
     assert.deepEqual(simultaneous.map((response) => response.status).sort(), [201, 409]);
     assert.equal((await simultaneous.find((response) => response.status === 409).json()).code, 'slot_conflict');
-    const winner = await simultaneous.find((response) => response.status === 201).json();
+    const winnerIndex = simultaneous.findIndex((response) => response.status === 201);
+    const winner = await simultaneous[winnerIndex].json();
     const { rows: counts } = await pool.query(`
         SELECT count(*)::integer AS bookings, count(p.payment_id)::integer AS payments
         FROM booking b LEFT JOIN payment p USING (booking_id) WHERE court_id = 2
     `);
     assert.deepEqual(counts[0], { bookings: 1, payments: 1 });
 
-    await pool.query("UPDATE booking SET status = 'Cancelled' WHERE booking_id = $1", [winner.booking_id]);
-    assert.equal((await postBooking({ courtId: 2 })).status, 201);
-    await pool.query(
-        "UPDATE payment SET payment_status = 'Paid', payment_date = CURRENT_DATE WHERE payment_id = $1",
-        [booking.payment.payment_id],
-    );
+    const ownBookings = await list(token);
+    const listedOvernight = ownBookings.find((entry) => entry.booking_id === booking.booking_id);
+    assert.equal(listedOvernight.court_name, 'Padel Court 1');
+    assert.equal(listedOvernight.operating_date, operatingDate);
+    assert.equal(listedOvernight.payment.payment_status, 'Pending');
+    assert.equal(listedOvernight.can_cancel, true);
+    assert.deepEqual(await list(otherToken), []);
+    assert.equal((await cancel(winner.booking_id, null)).status, 401);
+    assert.equal((await cancel('invalid')).status, 400);
+    const forbidden = await cancel(winner.booking_id, otherToken);
+    const missing = await cancel(2_147_483_647);
+    assert.equal(forbidden.status, 404);
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await forbidden.json(), await missing.json());
+
+    const cancelled = await cancel(winner.booking_id);
+    assert.equal(cancelled.status, 200);
+    assert.deepEqual(await cancelled.json(), {
+        booking_id: winner.booking_id, status: 'Cancelled', can_cancel: false,
+    });
+    assert.equal((await cancel(winner.booking_id)).status, 409);
+    await assert.rejects(markPaid(winner.payment.payment_id), { code: 'P2005' });
+
+    const freed = await fetch(baseUrl + '/api/courts/2/availability?operatingDate=' + operatingDate);
+    assert.deepEqual((await freed.json()).occupied, []);
+    const rebooked = await postBooking(competingSlots[winnerIndex], otherToken);
+    assert.equal(rebooked.status, 201);
+    const replacement = await rebooked.json();
+    assert.equal(replacement.starts_at, winner.starts_at);
+    const updatedBookings = await list(token);
+    assert.equal(updatedBookings.some((entry) => entry.booking_id === replacement.booking_id), false);
+    const cancelledHistory = updatedBookings.find((entry) => entry.booking_id === winner.booking_id);
+    assert.equal(cancelledHistory.status, 'Cancelled');
+    assert.equal(cancelledHistory.payment.payment_status, 'Pending');
+    assert.equal(cancelledHistory.can_cancel, false);
+    assert.deepEqual((await list(otherToken)).map((entry) => entry.booking_id), [replacement.booking_id]);
+
+    await markPaid(booking.payment.payment_id);
     const paid = await pool.query('SELECT status FROM booking WHERE booking_id = $1', [booking.booking_id]);
     assert.equal(paid.rows[0].status, 'Confirmed');
+    assert.equal((await cancel(booking.booking_id)).status, 409);
+    assert.equal((await list(token)).find((entry) => entry.booking_id === booking.booking_id).can_cancel, false);
+
+    const { rows: [historical] } = await pool.query(`
+        WITH past AS (
+            INSERT INTO booking (customer_id, court_id, starts_at, ends_at, total_amount)
+            SELECT $1, 4, lower(hours), lower(hours) + interval '60 minutes', 4000
+            FROM arena_hours(current_date - 3) AS hours
+            RETURNING booking_id
+        )
+        INSERT INTO payment (booking_id, amount, payment_method)
+        SELECT booking_id, 4000, 'Cash' FROM past
+        RETURNING booking_id
+    `, [customer.customerId]);
+    assert.equal((await cancel(historical.booking_id)).status, 409);
+    assert.equal((await list(token)).find((entry) => entry.booking_id === historical.booking_id).can_cancel, false);
+
+    const raceBookingResponse = await postBooking({ courtId: 5 });
+    assert.equal(raceBookingResponse.status, 201);
+    const raceBooking = await raceBookingResponse.json();
+    const [raceCancellation, paymentWon] = await Promise.all([
+        cancel(raceBooking.booking_id),
+        markPaid(raceBooking.payment.payment_id).then(() => true, (error) => {
+            assert.equal(error.code, 'P2005');
+            return false;
+        }),
+    ]);
+    assert.equal(raceCancellation.status, paymentWon ? 409 : 200);
+    const { rows: [raceState] } = await pool.query(`
+        SELECT b.status, p.payment_status FROM booking b JOIN payment p USING (booking_id)
+        WHERE b.booking_id = $1
+    `, [raceBooking.booking_id]);
+    assert.deepEqual(raceState, paymentWon
+        ? { status: 'Confirmed', payment_status: 'Paid' }
+        : { status: 'Cancelled', payment_status: 'Pending' });
 
     await assert.rejects(
         pool.query(
@@ -153,4 +240,5 @@ test('customer authentication, overnight booking, concurrent conflicts, and paym
 
     await pool.query('UPDATE customer_session SET expires_at = now() WHERE customer_id = $1', [customer.customerId]);
     assert.equal((await postBooking()).status, 401);
+    assert.equal((await cancel(booking.booking_id)).status, 401);
 });

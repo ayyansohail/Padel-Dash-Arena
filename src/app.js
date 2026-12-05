@@ -66,6 +66,29 @@ export function createApp({ pool }) {
         res.json({ ...rows[0], operating_date: operatingDate });
     });
 
+    app.get('/api/bookings', requireCustomer, async (_req, res) => {
+        const { rows } = await pool.query(`
+            SELECT b.booking_id, b.court_id, c.court_name, c.sport_type,
+                   b.staff_coach_id, coach.full_name AS coach_name,
+                   arena_operating_date(b.starts_at)::text AS operating_date,
+                   b.starts_at, b.ends_at, b.status, b.booking_source, b.total_amount,
+                   CASE WHEN p.payment_id IS NOT NULL THEN jsonb_build_object(
+                       'payment_id', p.payment_id, 'amount', p.amount::text,
+                       'payment_method', p.payment_method, 'payment_status', p.payment_status,
+                       'payment_date', p.payment_date
+                   ) END AS payment,
+                   COALESCE(b.status = 'Reserved' AND b.starts_at > statement_timestamp()
+                       AND p.payment_status = 'Pending', false) AS can_cancel
+            FROM booking b
+            JOIN facility_court c USING (court_id)
+            LEFT JOIN user_account coach ON coach.user_id = b.staff_coach_id
+            LEFT JOIN payment p USING (booking_id)
+            WHERE b.customer_id = $1
+            ORDER BY b.starts_at DESC, b.booking_id DESC
+        `, [res.locals.customerId]);
+        res.json(rows);
+    });
+
     app.post('/api/bookings', requireCustomer, async (req, res) => {
         const {
             courtId, operatingDate, startTime, durationMinutes, coachId = null, paymentMethod = 'Cash',
@@ -88,6 +111,43 @@ export function createApp({ pool }) {
             throw error;
         });
         res.status(201).json(rows[0].result);
+    });
+
+    app.post('/api/bookings/:bookingId/cancel', requireCustomer, async (req, res) => {
+        const bookingId = Number(req.params.bookingId);
+        if (!/^\d+$/.test(req.params.bookingId) || !isId(bookingId)) {
+            return res.status(400).json({ error: 'A valid booking ID is required.' });
+        }
+
+        // Take the payment lock before updating the booking, in the same order as payment settlement.
+        const { rows: [outcome] } = await pool.query(`
+            WITH owned AS (
+                SELECT booking_id FROM booking WHERE booking_id = $1 AND customer_id = $2
+            ), pending_payment AS (
+                SELECT p.booking_id
+                FROM payment p JOIN owned USING (booking_id)
+                WHERE p.payment_status = 'Pending'
+                FOR UPDATE OF p
+            ), cancelled AS (
+                UPDATE booking b SET status = 'Cancelled'
+                FROM pending_payment p
+                WHERE b.booking_id = p.booking_id AND b.customer_id = $2
+                  AND b.status = 'Reserved' AND b.starts_at > statement_timestamp()
+                RETURNING b.status
+            )
+            SELECT EXISTS (SELECT 1 FROM owned) AS owned, (SELECT status FROM cancelled) AS status
+        `, [bookingId, res.locals.customerId]);
+
+        if (!outcome.owned) {
+            return res.status(404).json({ error: 'Booking not found.' });
+        }
+        if (!outcome.status) {
+            return res.status(409).json({
+                code: 'booking_not_cancellable',
+                error: 'Only future reservations with a pending payment can be cancelled.',
+            });
+        }
+        res.json({ booking_id: bookingId, status: outcome.status, can_cancel: false });
     });
 
     app.use((error, _req, res, _next) => {
