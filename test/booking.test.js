@@ -266,6 +266,10 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
         const cashPaid = (paymentId, sessionToken = deskToken) => post(
             '/api/staff/payments/' + paymentId + '/mark-cash-paid', {}, sessionToken,
         );
+        const schedule = (date, sessionToken = deskToken) => fetch(
+            baseUrl + '/api/staff/schedule' + (date ? '?operatingDate=' + date : ''),
+            { headers: sessionToken ? { Authorization: 'Bearer ' + sessionToken } : {} },
+        );
         const ledger = async () => {
             const response = await fetch(baseUrl + '/api/staff/payments/cash/pending', {
                 headers: { Authorization: 'Bearer ' + deskToken },
@@ -329,6 +333,50 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
         assert.equal(cardBooking.status, 201);
         assert.equal((await cashPaid((await cardBooking.json()).payment.payment_id)).status, 409);
         assert.equal((await cashPaid(winner.payment.payment_id)).status, 409);
+
+        await staffTest.test('arena schedule includes empty courts, overnight bookings, and payment statuses', async () => {
+            assert.equal((await schedule(operatingDate, null)).status, 401);
+            assert.equal((await schedule(operatingDate, token)).status, 403);
+            assert.equal((await schedule(operatingDate, coachToken)).status, 403);
+            assert.equal((await schedule('')).status, 400);
+            assert.equal((await schedule('2027-02-30')).status, 400);
+
+            const response = await schedule(operatingDate);
+            assert.equal(response.status, 200);
+            assert.equal(response.headers.get('cache-control'), 'no-store');
+            const day = await response.json();
+            const nextDate = new Date(Date.parse(operatingDate) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+            assert.equal(day.operating_date, operatingDate);
+            assert.equal(Date.parse(day.opens_at), Date.parse(operatingDate + 'T07:00:00+05:00'));
+            assert.equal(Date.parse(day.closes_at), Date.parse(nextDate + 'T04:00:00+05:00'));
+            assert.deepEqual(day.courts.map((court) => court.court_id), [1, 2, 3, 4, 5]);
+            assert.deepEqual(day.courts.find((court) => court.court_id === 4).bookings, []);
+
+            const court2 = day.courts.find((court) => court.court_id === 2);
+            const cancelledSlot = court2.bookings.find((entry) => entry.booking_id === winner.booking_id);
+            const newSlot = court2.bookings.find((entry) => entry.booking_id === replacement.booking_id);
+            assert.equal(cancelledSlot.status, 'Cancelled');
+            assert.equal(newSlot.status, 'Reserved');
+            assert.equal(newSlot.payment.payment_status, 'Pending');
+
+            const court3 = day.courts.find((court) => court.court_id === 3);
+            const paidWalkIn = court3.bookings.find((entry) => entry.booking_id === visit.booking_id);
+            assert.equal(Date.parse(paidWalkIn.starts_at), Date.parse(nextDate + 'T01:00:00+05:00'));
+            assert.equal(paidWalkIn.status, 'Confirmed');
+            assert.equal(paidWalkIn.booking_source, 'WhatsApp/Walk-in');
+            assert.equal(paidWalkIn.customer_name, 'Guest player');
+            assert.deepEqual(paidWalkIn.payment, {
+                payment_id: visit.payment.payment_id, payment_method: 'Cash', payment_status: 'Paid',
+            });
+            const startTimes = court3.bookings.map((entry) => Date.parse(entry.starts_at));
+            assert.deepEqual(startTimes, [...startTimes].sort((a, b) => a - b));
+
+            const followingDay = await schedule(nextDate);
+            assert.equal(followingDay.status, 200);
+            const nextSchedule = await followingDay.json();
+            assert.equal(nextSchedule.courts.length, day.courts.length);
+            assert.deepEqual(nextSchedule.courts.flatMap((court) => court.bookings), []);
+        });
 
         await staffTest.test('one verified review per completed booking, from its owner', async () => {
             const complete = (bookingId, sessionToken = deskToken) => post(

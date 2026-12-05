@@ -5,6 +5,49 @@ export function createStaffRouter({ pool, requireCashStaff }) {
     const router = express.Router();
     router.use(requireCashStaff);
 
+    router.get('/schedule', async (req, res) => {
+        const { operatingDate } = req.query;
+        if (!isOperatingDate(operatingDate)) {
+            return res.status(400).json({ error: 'A valid operatingDate (YYYY-MM-DD) is required.' });
+        }
+
+        const { rows: [schedule] } = await pool.query(`
+            WITH day AS (
+                SELECT arena_hours($1::date) AS hours
+            ), booked_courts AS (
+                SELECT b.court_id, jsonb_agg(jsonb_build_object(
+                    'booking_id', b.booking_id,
+                    'starts_at', b.starts_at,
+                    'ends_at', b.ends_at,
+                    'status', b.status,
+                    'booking_source', b.booking_source,
+                    'customer_name', COALESCE(u.full_name, b.walk_in_name),
+                    'payment', CASE WHEN p.payment_id IS NOT NULL THEN jsonb_build_object(
+                        'payment_id', p.payment_id,
+                        'payment_method', p.payment_method,
+                        'payment_status', p.payment_status
+                    ) END
+                ) ORDER BY b.starts_at, b.booking_id) AS bookings
+                FROM day
+                JOIN booking b ON tstzrange(b.starts_at, b.ends_at, '[)') && day.hours
+                LEFT JOIN payment p USING (booking_id)
+                LEFT JOIN user_account u ON u.user_id = b.customer_id
+                GROUP BY b.court_id
+            )
+            SELECT lower(day.hours) AS opens_at, upper(day.hours) AS closes_at,
+                   (
+                       SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                           'court_id', c.court_id, 'court_name', c.court_name,
+                           'sport_type', c.sport_type, 'status', c.status,
+                           'bookings', COALESCE(bc.bookings, '[]'::jsonb)
+                       ) ORDER BY c.court_id), '[]'::jsonb)
+                       FROM facility_court c LEFT JOIN booked_courts bc USING (court_id)
+                   ) AS courts
+            FROM day
+        `, [operatingDate]);
+        res.json({ operating_date: operatingDate, ...schedule });
+    });
+
     router.post('/bookings/walk-in', async (req, res) => {
         const {
             courtId, durationMinutes, customerId = null, coachId = null,

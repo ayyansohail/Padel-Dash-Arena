@@ -1,6 +1,6 @@
 # Padel Dash & Arena backend
 
-Express and PostgreSQL backend for local development. Customers can manage their reservations and review completed bookings. Authorized staff can book walk-ins, settle cash payments, and complete bookings.
+Express and PostgreSQL backend for local development. Customers can manage their reservations and review completed bookings. Authorized staff can view the arena schedule, book walk-ins, settle cash payments, and complete bookings.
 
 ## Local setup
 
@@ -29,6 +29,7 @@ Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm
 | POST | `/api/bookings/:bookingId/cancel` | Cancels an eligible booking owned by the signed-in customer and releases its slot |
 | POST | `/api/bookings/:bookingId/review` | Saves one review for a completed booking owned by the signed-in customer |
 | POST | `/api/auth/staff/login` | Returns a staff bearer token for a provisioned staff account |
+| GET | `/api/staff/schedule?operatingDate=YYYY-MM-DD` | Lists every court with its bookings and their payment statuses for the selected operating date |
 | POST | `/api/staff/bookings/walk-in` | Creates a walk-in reservation with a pending cash payment |
 | POST | `/api/staff/bookings/:bookingId/complete` | Marks a confirmed booking as completed after its end time |
 | GET | `/api/staff/payments/cash/pending` | Lists cash payments still pending on reserved bookings |
@@ -74,6 +75,8 @@ Read-Host "Staff password" -MaskInput | npm.cmd run staff:create -- "Front Desk"
 
 The command reads the password from standard input. It accepts the roles `Admin`, `FrontDesk`, and `Coach`. `Admin` and `FrontDesk` can use the cash desk. Send `email` and `password` to the staff login endpoint, then use the returned token as `Authorization: Bearer <token>` on staff requests. An authenticated account without cash desk access receives HTTP 403.
 
+The staff schedule returns `operating_date`, `opens_at`, `closes_at`, and a `courts` array. It follows the Karachi operating day from 07:00 to 04:00 the next morning. Every court appears with a `bookings` array, which includes cancelled reservations for reference. Each entry includes its times, booking status and source, customer or guest name, and `payment` with its ID, method, and status. Bookings without an attached payment have `payment: null`. An invalid or missing operating date returns HTTP 400.
+
 To create a walk-in, send `courtId`, `durationMinutes`, and either `customerId` or `guestName` with an optional `guestPhone` in `+92` format. You can optionally include `coachId`. Supply both `operatingDate` and `startTime` for a future reservation, or omit both to start immediately during arena hours. The response includes the pending cash payment ID. Court and coach conflicts receive HTTP 409.
 
 The pending cash list includes reservations made online and at the desk. After receiving cash, POST to the payment's `mark-cash-paid` endpoint with an empty body. A successful settlement returns `payment_status: "Paid"`, `booking_status: "Confirmed"`, the payment date, and the staff ID that recorded it. Retrying a settled payment preserves the original receipt. Non-cash payments and cancelled bookings receive HTTP 409.
@@ -86,4 +89,4 @@ The customer who owns that booking can then POST an integer `rating` from 1 to 5
 
 ## Integration test
 
-Set `TEST_DATABASE_URL` to a disposable PostgreSQL database where your role can create schemas and install `btree_gist`, then run `npm test`. The test creates and removes an isolated schema. It covers customer booking and cancellation, overnight dates, staff permissions, walk-ins, cash settlement, and verified reviews.
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL database where your role can create schemas and install `btree_gist`, then run `npm test`. The test creates and removes an isolated schema. It covers customer booking and cancellation, overnight dates, staff permissions, the staff schedule, walk-ins, cash settlement, and verified reviews.
