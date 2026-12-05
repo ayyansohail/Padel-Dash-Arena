@@ -8,7 +8,7 @@ import { createApp } from '../src/app.js';
 
 const connectionString = process.env.TEST_DATABASE_URL;
 
-test('overnight booking, concurrent conflicts, and payment atomicity', {
+test('customer authentication, overnight booking, concurrent conflicts, and payment atomicity', {
     skip: connectionString ? false : 'Set TEST_DATABASE_URL to run the PostgreSQL integration test.',
 }, async (t) => {
     const namespace = 'booking_test_' + randomUUID().replaceAll('-', '');
@@ -29,23 +29,78 @@ test('overnight booking, concurrent conflicts, and payment atomicity', {
 
     await admin.query('CREATE SCHEMA ' + namespace);
     await pool.query(await readFile(new URL('../schema.sql', import.meta.url), 'utf8'));
+    await pool.query(await readFile(new URL('../migrations/001_customer_sessions.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../seed.sql', import.meta.url), 'utf8'));
 
-    server = createApp({ pool, demoCustomerId: 1 }).listen(0, '127.0.0.1');
+    server = createApp({ pool }).listen(0, '127.0.0.1');
     await once(server, 'listening');
     const baseUrl = 'http://127.0.0.1:' + server.address().port;
     const operatingDate = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const postBooking = (fields = {}) => fetch(baseUrl + '/api/bookings', {
+    const post = (path, fields, token) => fetch(baseUrl + path, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            courtId: 1, operatingDate, startTime: '23:30', durationMinutes: 90, ...fields,
-        }),
+        headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        },
+        body: JSON.stringify(fields),
     });
 
-    const overnight = await postBooking();
+    const credentials = {
+        fullName: 'Jamie Test',
+        email: 'Jamie@example.test',
+        phone: '+923000000101',
+        password: 'correct horse battery staple',
+    };
+    const registration = await post('/api/auth/register', {
+        ...credentials, userType: 'Staff', staffRole: 'Admin',
+    });
+    assert.equal(registration.status, 201);
+    const { customer } = await registration.json();
+    assert.equal(customer.email, 'jamie@example.test');
+    const { rows: accounts } = await pool.query(`
+        SELECT user_type, staff_role, password_hash FROM user_account WHERE user_id = $1
+    `, [customer.customerId]);
+    assert.equal(accounts[0].user_type, 'Customer');
+    assert.equal(accounts[0].staff_role, null);
+    assert.match(accounts[0].password_hash, /^scrypt:v1:/);
+
+    assert.equal((await post('/api/auth/register', { ...credentials, phone: '+923000000102' })).status, 409);
+    assert.equal((await post('/api/auth/register', { ...credentials, email: 'duplicate@example.test' })).status, 409);
+    assert.equal((await post('/api/auth/register', { ...credentials, password: 'too short' })).status, 400);
+
+    const otherRegistration = await post('/api/auth/register', {
+        ...credentials, email: 'other@example.test', phone: '+923000000103',
+    });
+    assert.equal(otherRegistration.status, 201);
+    const { customer: otherCustomer } = await otherRegistration.json();
+
+    const loginFailure = await post('/api/auth/login', { ...credentials, password: 'some other password' });
+    const unknownLogin = await post('/api/auth/login', { ...credentials, email: 'unknown@example.test' });
+    assert.equal(loginFailure.status, 401);
+    assert.equal(unknownLogin.status, 401);
+    assert.deepEqual(await loginFailure.json(), await unknownLogin.json());
+    const login = await post('/api/auth/login', credentials);
+    assert.equal(login.status, 200);
+    assert.equal(login.headers.get('cache-control'), 'no-store');
+    const { token, expiresAt, customer: signedInCustomer } = await login.json();
+    assert.equal(signedInCustomer.customerId, customer.customerId);
+    assert.match(token, /^[a-zA-Z0-9_-]{43}$/);
+    assert.ok(Date.parse(expiresAt) > Date.now());
+
+    const postBooking = (fields = {}, sessionToken = token) => post('/api/bookings', {
+        courtId: 1, operatingDate, startTime: '23:30', durationMinutes: 90, ...fields,
+    }, sessionToken);
+    assert.equal((await postBooking({}, null)).status, 401);
+    assert.equal((await postBooking({}, 'x'.repeat(43))).status, 401);
+
+    const overnight = await postBooking({ customerId: otherCustomer.customerId });
     const booking = await overnight.json();
     assert.equal(overnight.status, 201, JSON.stringify(booking));
+    assert.equal(booking.customer_id, customer.customerId);
+    const { rows: persistedBookings } = await pool.query(
+        'SELECT customer_id FROM booking WHERE booking_id = $1', [booking.booking_id],
+    );
+    assert.equal(persistedBookings[0].customer_id, customer.customerId);
     assert.equal(booking.operating_date, operatingDate);
     assert.equal(Date.parse(booking.starts_at), Date.parse(operatingDate + 'T23:30:00+05:00'));
     assert.equal(Date.parse(booking.ends_at) - Date.parse(booking.starts_at), 90 * 60 * 1000);
@@ -88,11 +143,14 @@ test('overnight booking, concurrent conflicts, and payment atomicity', {
 
     await assert.rejects(
         pool.query(
-            "CALL sp_create_booking_with_payment(1, 3, NULL, $1, '23:30', 90, 'Invalid', 'Online', NULL)",
-            [operatingDate],
+            "CALL sp_create_booking_with_payment($1, 3, NULL, $2, '23:30', 90, 'Invalid', 'Online', NULL)",
+            [customer.customerId, operatingDate],
         ),
         { code: '23514' },
     );
     const rolledBack = await pool.query('SELECT 1 FROM booking WHERE court_id = 3');
     assert.equal(rolledBack.rowCount, 0);
+
+    await pool.query('UPDATE customer_session SET expires_at = now() WHERE customer_id = $1', [customer.customerId]);
+    assert.equal((await postBooking()).status, 401);
 });

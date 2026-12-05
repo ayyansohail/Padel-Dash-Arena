@@ -1,15 +1,11 @@
 import pg from 'pg';
-import { createApp, isId } from './app.js';
+import { createApp } from './app.js';
 
 const connectionString = process.env.DATABASE_URL;
-const demoCustomerId = Number(process.env.DEMO_CUSTOMER_ID);
 const port = Number(process.env.PORT ?? 3001);
 
-if (!connectionString || !isId(demoCustomerId)) {
-    throw new Error('Set DATABASE_URL and DEMO_CUSTOMER_ID to start the local demo API.');
-}
-if (process.env.NODE_ENV === 'production') {
-    throw new Error('The local demo requires real authentication before production use.');
+if (!connectionString) {
+    throw new Error('Set DATABASE_URL to start the API.');
 }
 
 const pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 5_000 });
@@ -22,6 +18,6 @@ try {
     throw error;
 }
 
-const server = createApp({ pool, demoCustomerId }).listen(port, '127.0.0.1', () => {
+const server = createApp({ pool }).listen(port, '127.0.0.1', () => {
     console.log(`Padel Dash API listening on http://127.0.0.1:${server.address().port}`);
 });
