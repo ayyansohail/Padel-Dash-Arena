@@ -34,6 +34,17 @@ export function createStaffRouter({ pool, requireCashStaff }) {
         res.status(201).json(await createBooking(pool, sql, params));
     });
 
+    router.post('/bookings/:bookingId/complete', async (req, res) => {
+        const bookingId = Number(req.params.bookingId);
+        if (!/^\d+$/.test(req.params.bookingId) || !isId(bookingId)) {
+            return res.status(400).json({ error: 'A valid booking ID is required.' });
+        }
+        const { rows: [completion] } = await pool.query(
+            'SELECT fn_complete_booking($1, $2) AS result', [res.locals.staffId, bookingId],
+        );
+        res.json(completion.result);
+    });
+
     router.get('/payments/cash/pending', async (_req, res) => {
         const { rows } = await pool.query(`
             SELECT cash.*, c.court_name, b.booking_source, b.ends_at,

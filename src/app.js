@@ -16,6 +16,11 @@ const bookingErrors = {
     P2011: [404, 'payment_not_found'],
     P2012: [409, 'payment_not_cash'],
     P2013: [409, 'booking_not_reserved'],
+    P2020: [404, 'booking_not_found'],
+    P2021: [409, 'booking_not_completed'],
+    P2022: [409, 'review_already_submitted'],
+    P2023: [409, 'booking_not_completable'],
+    P2024: [400, 'invalid_review'],
 };
 
 export function createApp({ pool }) {
@@ -73,11 +78,17 @@ export function createApp({ pool }) {
                        'payment_date', p.payment_date
                    ) END AS payment,
                    COALESCE(b.status = 'Reserved' AND b.starts_at > statement_timestamp()
-                       AND p.payment_status = 'Pending', false) AS can_cancel
+                       AND p.payment_status = 'Pending', false) AS can_cancel,
+                   CASE WHEN r.review_id IS NOT NULL THEN jsonb_build_object(
+                       'review_id', r.review_id, 'booking_id', r.booking_id,
+                       'rating', r.rating, 'comment', r.comment
+                   ) END AS review,
+                   (b.status = 'Completed' AND r.review_id IS NULL) AS can_review
             FROM booking b
             JOIN facility_court c USING (court_id)
             LEFT JOIN user_account coach ON coach.user_id = b.staff_coach_id
             LEFT JOIN payment p USING (booking_id)
+            LEFT JOIN review_rating r ON r.booking_id = b.booking_id AND b.status = 'Completed'
             WHERE b.customer_id = $1
             ORDER BY b.starts_at DESC, b.booking_id DESC
         `, [res.locals.customerId]);
@@ -136,6 +147,27 @@ export function createApp({ pool }) {
             });
         }
         res.json({ booking_id: bookingId, status: outcome.status, can_cancel: false });
+    });
+
+    app.post('/api/bookings/:bookingId/review', requireCustomer, async (req, res) => {
+        const bookingId = Number(req.params.bookingId);
+        if (!/^\d+$/.test(req.params.bookingId) || !isId(bookingId)) {
+            return res.status(400).json({ error: 'A valid booking ID is required.' });
+        }
+
+        const { rating, comment = null } = req.body ?? {};
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5
+            || (comment !== null && (typeof comment !== 'string' || comment.includes('\0') || [...comment].length > 1000))) {
+            return res.status(400).json({
+                code: 'invalid_review',
+                error: 'Provide an integer rating from 1 to 5 and an optional comment of up to 1,000 characters.',
+            });
+        }
+        const { rows: [review] } = await pool.query(
+            'SELECT * FROM fn_submit_verified_review($1, $2, $3, $4)',
+            [res.locals.customerId, bookingId, rating, comment?.trim() || null],
+        );
+        res.status(201).json(review);
     });
 
     app.use((error, _req, res, _next) => {

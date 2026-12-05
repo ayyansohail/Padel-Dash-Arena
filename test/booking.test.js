@@ -9,7 +9,7 @@ import { hashPassword } from '../src/auth.js';
 
 const connectionString = process.env.TEST_DATABASE_URL;
 
-test('authenticated bookings, cancellation, overnight slots, and staff cash payments', {
+test('authenticated bookings, cancellation, staff cash payments, and verified reviews', {
     skip: connectionString ? false : 'Set TEST_DATABASE_URL to run the PostgreSQL integration test.',
 }, async (t) => {
     const namespace = 'booking_test_' + randomUUID().replaceAll('-', '');
@@ -33,6 +33,7 @@ test('authenticated bookings, cancellation, overnight slots, and staff cash paym
     await pool.query(await readFile(new URL('../migrations/001_customer_sessions.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../migrations/002_customer_booking_cancellation.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../migrations/003_staff_cash_workflow.sql', import.meta.url), 'utf8'));
+    await pool.query(await readFile(new URL('../migrations/004_verified_reviews.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../seed.sql', import.meta.url), 'utf8'));
 
     server = createApp({ pool }).listen(0, '127.0.0.1');
@@ -240,7 +241,7 @@ test('authenticated bookings, cancellation, overnight slots, and staff cash paym
     const rolledBack = await pool.query('SELECT 1 FROM booking WHERE court_id = 3');
     assert.equal(rolledBack.rowCount, 0);
 
-    await t.test('cash desk access, walk-ins, and settlement', async () => {
+    await t.test('cash desk access, walk-ins, and settlement', async (staffTest) => {
         const password = 'test staff booking passphrase';
         const passwordHash = await hashPassword(password);
         await pool.query(`
@@ -328,6 +329,67 @@ test('authenticated bookings, cancellation, overnight slots, and staff cash paym
         assert.equal(cardBooking.status, 201);
         assert.equal((await cashPaid((await cardBooking.json()).payment.payment_id)).status, 409);
         assert.equal((await cashPaid(winner.payment.payment_id)).status, 409);
+
+        await staffTest.test('one verified review per completed booking, from its owner', async () => {
+            const complete = (bookingId, sessionToken = deskToken) => post(
+                '/api/staff/bookings/' + bookingId + '/complete', {}, sessionToken,
+            );
+            const review = (bookingId, fields = {}, sessionToken = token) => post(
+                '/api/bookings/' + bookingId + '/review', { rating: 5, ...fields }, sessionToken,
+            );
+            assert.equal((await complete(linked.booking_id, token)).status, 403);
+            assert.equal((await complete(linked.booking_id, coachToken)).status, 403);
+            assert.equal((await complete(linked.booking_id)).status, 409);
+            assert.equal((await complete(historical.booking_id)).status, 409);
+            assert.equal((await review(linked.booking_id, {}, null)).status, 401);
+            assert.equal((await review(linked.booking_id, {}, deskToken)).status, 403);
+            assert.equal((await review(linked.booking_id)).status, 409);
+            assert.equal((await review(winner.booking_id)).status, 409);
+            assert.equal((await review(historical.booking_id)).status, 409);
+            assert.equal(linkedInList.can_review, false);
+
+            // Move the already confirmed fixture into the past to test staff completion without waiting.
+            await pool.query(`
+                UPDATE booking
+                SET starts_at = starts_at - interval '7 days', ends_at = ends_at - interval '7 days'
+                WHERE booking_id = $1
+            `, [linked.booking_id]);
+            assert.equal((await review(linked.booking_id)).status, 409);
+            const completion = await complete(linked.booking_id);
+            assert.equal(completion.status, 200);
+            assert.deepEqual(await completion.json(), { booking_id: linked.booking_id, status: 'Completed' });
+            assert.equal((await complete(linked.booking_id)).status, 200);
+
+            const inMyBookings = (await list(token)).find((entry) => entry.booking_id === linked.booking_id);
+            assert.equal(inMyBookings.can_review, true);
+            assert.equal(inMyBookings.review, null);
+            const anotherCustomer = await review(linked.booking_id, { customerId: customer.customerId }, otherToken);
+            const missingBooking = await review(2_147_483_647);
+            assert.equal(anotherCustomer.status, 404);
+            assert.equal(missingBooking.status, 404);
+            assert.deepEqual(await anotherCustomer.json(), await missingBooking.json());
+            assert.equal((await review(linked.booking_id, { rating: 6 })).status, 400);
+            assert.equal((await review(linked.booking_id, { rating: 2.5 })).status, 400);
+            assert.equal((await review(linked.booking_id, { comment: 'a'.repeat(1001) })).status, 400);
+
+            const submissions = await Promise.all([
+                review(linked.booking_id, { comment: ' Great court. ' }),
+                review(linked.booking_id, { comment: ' Great court. ' }),
+            ]);
+            assert.deepEqual(submissions.map((response) => response.status).sort(), [201, 409]);
+            const storedReview = await submissions.find((response) => response.status === 201).json();
+            assert.equal(storedReview.booking_id, linked.booking_id);
+            assert.equal(storedReview.rating, 5);
+            assert.equal(storedReview.comment, 'Great court.');
+            const updated = (await list(token)).find((entry) => entry.booking_id === linked.booking_id);
+            assert.equal(updated.can_review, false);
+            assert.deepEqual(updated.review, storedReview);
+
+            const { rows: [summary] } = await pool.query(`
+                SELECT avg_rating, review_count FROM vw_court_ratings_summary WHERE court_id = $1
+            `, [linked.court_id]);
+            assert.deepEqual(summary, { avg_rating: '5.00', review_count: '1' });
+        });
     });
 
     await pool.query('UPDATE account_session SET expires_at = now() WHERE user_id = $1', [customer.customerId]);
