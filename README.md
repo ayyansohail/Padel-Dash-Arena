@@ -30,6 +30,7 @@ Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm
 | POST | `/api/bookings/:bookingId/review` | Saves one review for a completed booking owned by the signed-in customer |
 | POST | `/api/auth/staff/login` | Returns a staff bearer token for a provisioned staff account |
 | GET | `/api/staff/schedule?operatingDate=YYYY-MM-DD` | Lists every court with its bookings and their payment statuses for the selected operating date |
+| PATCH | `/api/staff/courts/:courtId/status` | Marks a court as under maintenance or reopens it |
 | POST | `/api/staff/bookings/walk-in` | Creates a walk-in reservation with a pending cash payment |
 | POST | `/api/staff/bookings/:bookingId/complete` | Marks a confirmed booking as completed after its end time |
 | GET | `/api/staff/payments/cash/pending` | Lists cash payments still pending on reserved bookings |
@@ -76,6 +77,8 @@ Read-Host "Staff password" -MaskInput | npm.cmd run staff:create -- "Front Desk"
 The command reads the password from standard input. It accepts the roles `Admin`, `FrontDesk`, and `Coach`. `Admin` and `FrontDesk` can use the cash desk. Send `email` and `password` to the staff login endpoint, then use the returned token as `Authorization: Bearer <token>` on staff requests. An authenticated account without cash desk access receives HTTP 403.
 
 The staff schedule returns `operating_date`, `opens_at`, `closes_at`, and a `courts` array. It follows the Karachi operating day from 07:00 to 04:00 the next morning. Every court appears with a `bookings` array, which includes cancelled reservations for reference. Each entry includes its times, booking status and source, customer or guest name, and `payment` with its ID, method, and status. Bookings without an attached payment have `payment: null`. An invalid or missing operating date returns HTTP 400.
+
+An `Admin` or `FrontDesk` account can send `{"status":"Maintenance"}` to the court status endpoint to block new online and walk-in bookings. The court stays on the schedule with its existing bookings. Requests to book it return HTTP 409 with `court_unavailable`. Send `{"status":"Active"}` to reopen it. Normal booking conflict checks still apply.
 
 To create a walk-in, send `courtId`, `durationMinutes`, and either `customerId` or `guestName` with an optional `guestPhone` in `+92` format. You can optionally include `coachId`. Supply both `operatingDate` and `startTime` for a future reservation, or omit both to start immediately during arena hours. The response includes the pending cash payment ID. Court and coach conflicts receive HTTP 409.
 

@@ -378,6 +378,53 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
             assert.deepEqual(nextSchedule.courts.flatMap((court) => court.bookings), []);
         });
 
+        await staffTest.test('court maintenance blocks customer and walk-in bookings until reopening', async () => {
+            const setStatus = (courtId, status, sessionToken = deskToken) => fetch(
+                baseUrl + '/api/staff/courts/' + courtId + '/status', {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...(sessionToken ? { Authorization: 'Bearer ' + sessionToken } : {}),
+                    },
+                    body: JSON.stringify({ status }),
+                },
+            );
+            const courtId = visit.court_id;
+            assert.equal((await setStatus(courtId, 'Maintenance', null)).status, 401);
+            assert.equal((await setStatus(courtId, 'Maintenance', token)).status, 403);
+            assert.equal((await setStatus(courtId, 'Maintenance', coachToken)).status, 403);
+            assert.equal((await setStatus('invalid', 'Maintenance')).status, 400);
+            assert.equal((await setStatus(courtId, 'Closed')).status, 400);
+            assert.equal((await setStatus(2_147_483_647, 'Maintenance')).status, 404);
+
+            const maintenance = await setStatus(courtId, 'Maintenance');
+            assert.equal(maintenance.status, 200);
+            assert.equal((await maintenance.json()).status, 'Maintenance');
+            const availability = await fetch(
+                baseUrl + '/api/courts/' + courtId + '/availability?operatingDate=' + operatingDate,
+            );
+            assert.equal((await availability.json()).status, 'Maintenance');
+            const staffSchedule = await (await schedule(operatingDate)).json();
+            const court = staffSchedule.courts.find((entry) => entry.court_id === courtId);
+            assert.equal(court.status, 'Maintenance');
+            const existingBooking = court.bookings.find((entry) => entry.booking_id === visit.booking_id);
+            assert.equal(existingBooking.status, 'Confirmed');
+            assert.equal(existingBooking.payment.payment_status, 'Paid');
+
+            const onlineRequest = { courtId, startTime: '09:00', durationMinutes: 60 };
+            const walkInRequest = { courtId, startTime: '10:00', durationMinutes: 60 };
+            for (const response of await Promise.all([postBooking(onlineRequest), walkIn(walkInRequest)])) {
+                assert.equal(response.status, 409);
+                assert.equal((await response.json()).code, 'court_unavailable');
+            }
+
+            const reopened = await setStatus(courtId, 'Active');
+            assert.equal(reopened.status, 200);
+            assert.equal((await reopened.json()).status, 'Active');
+            assert.equal((await postBooking(onlineRequest)).status, 201);
+            assert.equal((await walkIn(walkInRequest)).status, 201);
+        });
+
         await staffTest.test('one verified review per completed booking, from its owner', async () => {
             const complete = (bookingId, sessionToken = deskToken) => post(
                 '/api/staff/bookings/' + bookingId + '/complete', {}, sessionToken,

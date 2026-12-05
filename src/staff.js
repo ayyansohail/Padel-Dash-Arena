@@ -48,6 +48,28 @@ export function createStaffRouter({ pool, requireCashStaff }) {
         res.json({ operating_date: operatingDate, ...schedule });
     });
 
+    router.patch('/courts/:courtId/status', async (req, res) => {
+        const courtId = Number(req.params.courtId);
+        if (!/^\d+$/.test(req.params.courtId) || !isId(courtId)) {
+            return res.status(400).json({ error: 'A valid court ID is required.' });
+        }
+
+        const { status } = req.body ?? {};
+        if (status !== 'Active' && status !== 'Maintenance') {
+            return res.status(400).json({ error: 'Status must be Active or Maintenance.' });
+        }
+
+        const { rows: [court] } = await pool.query(`
+            UPDATE facility_court SET status = $2 WHERE court_id = $1
+            RETURNING court_id, court_name, sport_type, status
+        `, [courtId, status]);
+
+        if (!court) {
+            return res.status(404).json({ error: 'Court not found.' });
+        }
+        res.json(court);
+    });
+
     router.post('/bookings/walk-in', async (req, res) => {
         const {
             courtId, durationMinutes, customerId = null, coachId = null,
