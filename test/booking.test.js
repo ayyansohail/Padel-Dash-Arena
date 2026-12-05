@@ -5,10 +5,11 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import pg from 'pg';
 import { createApp } from '../src/app.js';
+import { hashPassword } from '../src/auth.js';
 
 const connectionString = process.env.TEST_DATABASE_URL;
 
-test('authenticated bookings, cancellation, overnight slots, and payment integrity', {
+test('authenticated bookings, cancellation, overnight slots, and staff cash payments', {
     skip: connectionString ? false : 'Set TEST_DATABASE_URL to run the PostgreSQL integration test.',
 }, async (t) => {
     const namespace = 'booking_test_' + randomUUID().replaceAll('-', '');
@@ -31,6 +32,7 @@ test('authenticated bookings, cancellation, overnight slots, and payment integri
     await pool.query(await readFile(new URL('../schema.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../migrations/001_customer_sessions.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../migrations/002_customer_booking_cancellation.sql', import.meta.url), 'utf8'));
+    await pool.query(await readFile(new URL('../migrations/003_staff_cash_workflow.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../seed.sql', import.meta.url), 'utf8'));
 
     server = createApp({ pool }).listen(0, '127.0.0.1');
@@ -238,7 +240,97 @@ test('authenticated bookings, cancellation, overnight slots, and payment integri
     const rolledBack = await pool.query('SELECT 1 FROM booking WHERE court_id = 3');
     assert.equal(rolledBack.rowCount, 0);
 
-    await pool.query('UPDATE customer_session SET expires_at = now() WHERE customer_id = $1', [customer.customerId]);
+    await t.test('cash desk access, walk-ins, and settlement', async () => {
+        const password = 'test staff booking passphrase';
+        const passwordHash = await hashPassword(password);
+        await pool.query(`
+            INSERT INTO user_account (full_name, email, phone, password_hash, user_type, staff_role)
+            VALUES ('Test Front Desk', 'desk@example.test', '+923000000201', $1, 'Staff', 'FrontDesk'),
+                   ('Test Coach', 'coach@example.test', '+923000000202', $1, 'Staff', 'Coach')
+        `, [passwordHash]);
+        const staffLogin = (email) => post('/api/auth/staff/login', { email, password });
+        const deskLogin = await staffLogin('desk@example.test');
+        assert.equal(deskLogin.status, 200);
+        const { token: deskToken, staff } = await deskLogin.json();
+        assert.equal(staff.staffRole, 'FrontDesk');
+        const coachLogin = await staffLogin('coach@example.test');
+        assert.equal(coachLogin.status, 200);
+        const { token: coachToken } = await coachLogin.json();
+        assert.equal((await post('/api/auth/staff/login', credentials)).status, 401);
+
+        const walkIn = (fields = {}, sessionToken = deskToken) => post('/api/staff/bookings/walk-in', {
+            courtId: 3, operatingDate, startTime: '01:00', durationMinutes: 90,
+            guestName: 'Guest player', guestPhone: '+923000000203', ...fields,
+        }, sessionToken);
+        const cashPaid = (paymentId, sessionToken = deskToken) => post(
+            '/api/staff/payments/' + paymentId + '/mark-cash-paid', {}, sessionToken,
+        );
+        const ledger = async () => {
+            const response = await fetch(baseUrl + '/api/staff/payments/cash/pending', {
+                headers: { Authorization: 'Bearer ' + deskToken },
+            });
+            assert.equal(response.status, 200);
+            return response.json();
+        };
+        assert.equal((await walkIn({}, null)).status, 401);
+        assert.equal((await walkIn({}, token)).status, 403);
+        assert.equal((await walkIn({}, coachToken)).status, 403);
+        assert.equal((await walkIn({ customerId: customer.customerId })).status, 400);
+        assert.equal((await walkIn({ operatingDate: null })).status, 400);
+
+        const walkInResponse = await walkIn({ paymentMethod: 'Card' });
+        const visit = await walkInResponse.json();
+        assert.equal(walkInResponse.status, 201, JSON.stringify(visit));
+        assert.equal(visit.customer_id, null);
+        assert.equal(visit.walk_in_name, 'Guest player');
+        assert.equal(visit.created_by_staff_id, staff.staffId);
+        assert.equal(visit.booking_source, 'WhatsApp/Walk-in');
+        assert.equal(visit.status, 'Reserved');
+        assert.equal(visit.payment.payment_method, 'Cash');
+        assert.equal(visit.payment.payment_status, 'Pending');
+        assert.equal(visit.total_amount, '6750.00');
+        assert.equal((await postBooking({ courtId: 3, startTime: '01:30' })).status, 409);
+        assert.equal((await cancel(visit.booking_id)).status, 404);
+        const guestLedgerItem = (await ledger()).find((item) => item.payment_id === visit.payment.payment_id);
+        assert.equal(guestLedgerItem.customer_name, 'Guest player');
+        assert.equal(guestLedgerItem.customer_phone, '+923000000203');
+
+        assert.equal((await cashPaid(visit.payment.payment_id, token)).status, 403);
+        assert.equal((await cashPaid(visit.payment.payment_id, coachToken)).status, 403);
+        assert.equal((await cashPaid(2_147_483_647)).status, 404);
+        await pool.query("UPDATE user_account SET staff_role = 'Coach' WHERE user_id = $1", [staff.staffId]);
+        assert.equal((await cashPaid(visit.payment.payment_id)).status, 403);
+        await pool.query("UPDATE user_account SET staff_role = 'FrontDesk' WHERE user_id = $1", [staff.staffId]);
+
+        const settlements = await Promise.all([cashPaid(visit.payment.payment_id), cashPaid(visit.payment.payment_id)]);
+        assert.deepEqual(settlements.map((response) => response.status), [200, 200]);
+        const [paidFirst, paidRetry] = await Promise.all(settlements.map((response) => response.json()));
+        assert.deepEqual(paidFirst, paidRetry);
+        assert.equal(paidFirst.payment_status, 'Paid');
+        assert.equal(paidFirst.booking_status, 'Confirmed');
+        assert.equal(paidFirst.received_by_staff_id, staff.staffId);
+        const persistedVisit = await pool.query('SELECT status FROM booking WHERE booking_id = $1', [visit.booking_id]);
+        assert.equal(persistedVisit.rows[0].status, 'Confirmed');
+        assert.equal((await ledger()).some((item) => item.payment_id === visit.payment.payment_id), false);
+
+        const linkedResponse = await walkIn({
+            customerId: customer.customerId, guestName: null, guestPhone: null, startTime: '03:00', durationMinutes: 60,
+        });
+        assert.equal(linkedResponse.status, 201);
+        const linked = await linkedResponse.json();
+        assert.equal(linked.customer_id, customer.customerId);
+        assert.equal((await cashPaid(linked.payment.payment_id)).status, 200);
+        const linkedInList = (await list(token)).find((item) => item.booking_id === linked.booking_id);
+        assert.equal(linkedInList.status, 'Confirmed');
+        assert.equal(linkedInList.payment.payment_status, 'Paid');
+
+        const cardBooking = await postBooking({ courtId: 3, paymentMethod: 'Card' });
+        assert.equal(cardBooking.status, 201);
+        assert.equal((await cashPaid((await cardBooking.json()).payment.payment_id)).status, 409);
+        assert.equal((await cashPaid(winner.payment.payment_id)).status, 409);
+    });
+
+    await pool.query('UPDATE account_session SET expires_at = now() WHERE user_id = $1', [customer.customerId]);
     assert.equal((await postBooking()).status, 401);
     assert.equal((await cancel(booking.booking_id)).status, 401);
 });

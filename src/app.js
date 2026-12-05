@@ -1,20 +1,9 @@
 import express from 'express';
-import { createCustomerAuth } from './customer-auth.js';
+import { createAuth } from './auth.js';
+import { createBooking, durations, isId, isOperatingDate, isStartTime } from './booking.js';
+import { createStaffRouter } from './staff.js';
 
-const durations = [60, 90, 120];
 const paymentMethods = ['Cash', 'Card', 'App Wallet'];
-
-function isId(value) {
-    return Number.isInteger(value) && value > 0 && value <= 2_147_483_647;
-}
-
-function isOperatingDate(value) {
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) {
-        return false;
-    }
-    const date = new Date(value + 'T00:00:00Z');
-    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
 
 const bookingErrors = {
     '22023': [400, 'invalid_booking'],
@@ -22,14 +11,20 @@ const bookingErrors = {
     P2002: [422, 'coach_not_found'],
     P2003: [404, 'court_not_found'],
     P2004: [409, 'court_unavailable'],
+    P2005: [409, 'booking_cancelled'],
+    P2010: [403, 'cash_staff_required'],
+    P2011: [404, 'payment_not_found'],
+    P2012: [409, 'payment_not_cash'],
+    P2013: [409, 'booking_not_reserved'],
 };
 
 export function createApp({ pool }) {
     const app = express();
-    const { router, requireCustomer } = createCustomerAuth(pool);
+    const { router, requireCustomer, requireCashStaff } = createAuth(pool);
     app.disable('x-powered-by');
     app.use(express.json({ limit: '16kb' }));
     app.use('/api/auth', router);
+    app.use('/api/staff', createStaffRouter({ pool, requireCashStaff }));
 
     app.get('/api/courts', async (_req, res) => {
         const { rows } = await pool.query(`
@@ -94,7 +89,7 @@ export function createApp({ pool }) {
             courtId, operatingDate, startTime, durationMinutes, coachId = null, paymentMethod = 'Cash',
         } = req.body ?? {};
         if (!isId(courtId) || (coachId !== null && !isId(coachId)) || !isOperatingDate(operatingDate)
-            || typeof startTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)
+            || !isStartTime(startTime)
             || !durations.includes(durationMinutes) || !paymentMethods.includes(paymentMethod)) {
             return res.status(400).json({
                 error: 'Provide a valid courtId, operatingDate, startTime, durationMinutes, coachId and paymentMethod.',
@@ -103,14 +98,7 @@ export function createApp({ pool }) {
 
         const params = [res.locals.customerId, courtId, coachId, operatingDate, startTime, durationMinutes, paymentMethod];
         const sql = "CALL sp_create_booking_with_payment($1, $2, $3, $4, $5, $6, $7, 'Online', NULL)";
-        // A deadlock rolls back the entire CALL. Retry once so the remaining booking can win.
-        const { rows } = await pool.query(sql, params).catch((error) => {
-            if (error.code === '40P01') {
-                return pool.query(sql, params);
-            }
-            throw error;
-        });
-        res.status(201).json(rows[0].result);
+        res.status(201).json(await createBooking(pool, sql, params));
     });
 
     app.post('/api/bookings/:bookingId/cancel', requireCustomer, async (req, res) => {

@@ -1,6 +1,6 @@
 # Padel Dash & Arena backend
 
-Express and PostgreSQL backend for local development. Customers can register, sign in, browse courts and availability, create bookings, and manage their own reservations.
+Express and PostgreSQL backend for local development. Customers can manage their reservations, and authorized staff can book walk-ins and settle cash payments.
 
 ## Local setup
 
@@ -9,10 +9,10 @@ Use Node.js 22+ and PostgreSQL 16+ with the `btree_gist` extension available. Fr
 ```sh
 npm ci
 createdb -h 127.0.0.1 -U postgres padel_dash
-psql -h 127.0.0.1 -U postgres -d padel_dash -v ON_ERROR_STOP=1 -f schema.sql -f migrations/001_customer_sessions.sql -f migrations/002_customer_booking_cancellation.sql -f seed.sql
+psql -h 127.0.0.1 -U postgres -d padel_dash -v ON_ERROR_STOP=1 -f schema.sql -f migrations/001_customer_sessions.sql -f migrations/002_customer_booking_cancellation.sql -f migrations/003_staff_cash_workflow.sql -f seed.sql
 ```
 
-For an existing database, apply only the migrations you have yet to run, in numeric order. If sign-in is already set up, apply `migrations/002_customer_booking_cancellation.sql`. The old seeded demo account has login disabled.
+For an existing database, apply only the migrations you have yet to run, in numeric order. If My Bookings and cancellation are already set up, apply `migrations/003_staff_cash_workflow.sql`. Existing customer sessions remain valid until expiry.
 
 Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm start` to serve the API at `http://127.0.0.1:3001`. During frontend development, the Next.js server can proxy `/api` to the local Express server.
 
@@ -27,6 +27,10 @@ Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm
 | GET | `/api/bookings` | Lists the signed-in customer's bookings, most recent start time first |
 | POST | `/api/bookings` | Requires a valid customer token. Returns a `Reserved` booking and a `Pending` payment with HTTP 201 |
 | POST | `/api/bookings/:bookingId/cancel` | Cancels an eligible booking owned by the signed-in customer and releases its slot |
+| POST | `/api/auth/staff/login` | Returns a staff bearer token for a provisioned staff account |
+| POST | `/api/staff/bookings/walk-in` | Creates a walk-in reservation with a pending cash payment |
+| GET | `/api/staff/payments/cash/pending` | Lists cash payments still pending on reserved bookings |
+| POST | `/api/staff/payments/:paymentId/mark-cash-paid` | Records cash received and confirms the reservation |
 
 ### Register and sign in
 
@@ -58,6 +62,20 @@ The database calculates the price from the court rate and duration. Monetary val
 
 Self-service cancellation is available for future `Reserved` bookings with a `Pending` payment. Send an empty POST to the cancel endpoint. A successful response contains `booking_id`, `status: "Cancelled"`, and `can_cancel: false`. The slot becomes available immediately. An unknown booking or a booking owned by another customer returns HTTP 404. An owned booking that is ineligible, including one already cancelled, returns HTTP 409.
 
+### Staff cash desk
+
+Create a staff account from the terminal with database access. For example, in PowerShell 7:
+
+```powershell
+Read-Host "Staff password" -MaskInput | npm.cmd run staff:create -- "Front Desk" desk@example.test "+923000000222" FrontDesk
+```
+
+The command reads the password from standard input. It accepts the roles `Admin`, `FrontDesk`, and `Coach`. `Admin` and `FrontDesk` can use the cash desk. Send `email` and `password` to the staff login endpoint, then use the returned token as `Authorization: Bearer <token>` on staff requests. An authenticated account without cash desk access receives HTTP 403.
+
+To create a walk-in, send `courtId`, `durationMinutes`, and either `customerId` or `guestName` with an optional `guestPhone` in `+92` format. You can optionally include `coachId`. Supply both `operatingDate` and `startTime` for a future reservation, or omit both to start immediately during arena hours. The response includes the pending cash payment ID. Court and coach conflicts receive HTTP 409.
+
+The pending cash list includes reservations made online and at the desk. After receiving cash, POST to the payment's `mark-cash-paid` endpoint with an empty body. A successful settlement returns `payment_status: "Paid"`, `booking_status: "Confirmed"`, the payment date, and the staff ID that recorded it. Retrying a settled payment preserves the original receipt. Non-cash payments and cancelled bookings receive HTTP 409.
+
 ## Integration test
 
-Set `TEST_DATABASE_URL` to a disposable PostgreSQL database where your role can create schemas and install `btree_gist`, then run `npm test`. The test creates and removes an isolated schema. It checks registration, login, ownership, expired sessions, overnight dates, booking and payment conflicts, cancellation eligibility, and slot reuse.
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL database where your role can create schemas and install `btree_gist`, then run `npm test`. The test creates and removes an isolated schema. It covers customer booking and cancellation, overnight dates, staff permissions, walk-ins, and cash settlement.
