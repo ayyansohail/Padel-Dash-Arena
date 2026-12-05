@@ -34,6 +34,7 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
     await pool.query(await readFile(new URL('../migrations/002_customer_booking_cancellation.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../migrations/003_staff_cash_workflow.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../migrations/004_verified_reviews.sql', import.meta.url), 'utf8'));
+    await pool.query(await readFile(new URL('../migrations/005_cancelled_booking_cleanup.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../seed.sql', import.meta.url), 'utf8'));
 
     server = createApp({ pool }).listen(0, '127.0.0.1');
@@ -484,6 +485,68 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
                 SELECT avg_rating, review_count FROM vw_court_ratings_summary WHERE court_id = $1
             `, [linked.court_id]);
             assert.deepEqual(summary, { avg_rating: '5.00', review_count: '1' });
+        });
+
+        await staffTest.test('cleanup removes eligible cancellations and preserves paid and linked records', async () => {
+            const cleanup = (bookingId, sessionToken = deskToken) => fetch(
+                baseUrl + '/api/staff/bookings/' + bookingId, {
+                    method: 'DELETE',
+                    headers: sessionToken ? { Authorization: 'Bearer ' + sessionToken } : {},
+                },
+            );
+            const bookingAndPayment = async (bookingId) => {
+                const { rows } = await pool.query(`
+                    SELECT b.status, p.payment_id, p.payment_status, p.amount, p.payment_date, p.received_by_staff_id
+                    FROM booking b LEFT JOIN payment p USING (booking_id) WHERE b.booking_id = $1
+                `, [bookingId]);
+                return rows;
+            };
+
+            assert.equal((await cleanup(winner.booking_id, null)).status, 401);
+            assert.equal((await cleanup(winner.booking_id, token)).status, 403);
+            assert.equal((await cleanup(winner.booking_id, coachToken)).status, 403);
+            assert.equal((await cleanup('invalid')).status, 400);
+            const active = await cleanup(replacement.booking_id);
+            assert.equal(active.status, 409);
+            assert.equal((await active.json()).code, 'booking_not_cancelled');
+            assert.equal((await bookingAndPayment(replacement.booking_id))[0].status, 'Reserved');
+
+            const [left, right] = await Promise.all([cleanup(winner.booking_id), cleanup(winner.booking_id)]);
+            assert.deepEqual([left.status, right.status].sort(), [204, 404]);
+            assert.deepEqual(await bookingAndPayment(winner.booking_id), []);
+            const deletedPayment = await pool.query('SELECT 1 FROM payment WHERE payment_id = $1', [winner.payment.payment_id]);
+            assert.equal(deletedPayment.rowCount, 0);
+            const court2 = (await (await schedule(operatingDate)).json()).courts.find((court) => court.court_id === 2);
+            assert.deepEqual(court2.bookings.map((entry) => entry.booking_id), [replacement.booking_id]);
+
+            // Exercise a paid cancellation imported from outside the current customer cancellation flow.
+            await pool.query("UPDATE booking SET status = 'Cancelled' WHERE booking_id = $1", [visit.booking_id]);
+            const paidBefore = await bookingAndPayment(visit.booking_id);
+            assert.equal(paidBefore[0].payment_status, 'Paid');
+            const paid = await cleanup(visit.booking_id);
+            assert.equal(paid.status, 409);
+            assert.equal((await paid.json()).code, 'booking_has_paid_payment');
+            assert.deepEqual(await bookingAndPayment(visit.booking_id), paidBefore);
+
+            const legacyCancelled = async (startTime) => {
+                const response = await postBooking({ courtId: 4, startTime, durationMinutes: 60 });
+                assert.equal(response.status, 201);
+                const created = await response.json();
+                assert.equal((await cancel(created.booking_id)).status, 200);
+                return created;
+            };
+            const linkedReview = await legacyCancelled('11:00');
+            await pool.query('INSERT INTO review_rating (booking_id, rating) VALUES ($1, 5)', [linkedReview.booking_id]);
+            const linkedBefore = await bookingAndPayment(linkedReview.booking_id);
+            const blocked = await cleanup(linkedReview.booking_id);
+            assert.equal(blocked.status, 409);
+            assert.equal((await blocked.json()).code, 'booking_has_linked_records');
+            assert.deepEqual(await bookingAndPayment(linkedReview.booking_id), linkedBefore);
+
+            const withoutPayment = await legacyCancelled('12:00');
+            await pool.query('DELETE FROM payment WHERE payment_id = $1', [withoutPayment.payment.payment_id]);
+            assert.equal((await cleanup(withoutPayment.booking_id)).status, 204);
+            assert.deepEqual(await bookingAndPayment(withoutPayment.booking_id), []);
         });
     });
 

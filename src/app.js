@@ -21,6 +21,9 @@ const bookingErrors = {
     P2022: [409, 'review_already_submitted'],
     P2023: [409, 'booking_not_completable'],
     P2024: [400, 'invalid_review'],
+    P2030: [409, 'booking_not_cancelled'],
+    P2031: [409, 'booking_has_paid_payment'],
+    P2032: [409, 'booking_has_linked_records'],
 };
 
 export function createApp({ pool }) {

@@ -110,6 +110,16 @@ export function createStaffRouter({ pool, requireCashStaff }) {
         res.json(completion.result);
     });
 
+    router.delete('/bookings/:bookingId', async (req, res) => {
+        const bookingId = Number(req.params.bookingId);
+        if (!/^\d+$/.test(req.params.bookingId) || !isId(bookingId)) {
+            return res.status(400).json({ error: 'A valid booking ID is required.' });
+        }
+
+        await pool.query('SELECT fn_delete_cancelled_booking($1, $2)', [res.locals.staffId, bookingId]);
+        res.status(204).end();
+    });
+
     router.get('/payments/cash/pending', async (_req, res) => {
         const { rows } = await pool.query(`
             SELECT cash.*, c.court_name, b.booking_source, b.ends_at,
