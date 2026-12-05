@@ -35,7 +35,56 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
     await pool.query(await readFile(new URL('../migrations/003_staff_cash_workflow.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../migrations/004_verified_reviews.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../migrations/005_cancelled_booking_cleanup.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../seed.sql', import.meta.url), 'utf8'));
+    const seed = await readFile(new URL('../seed.sql', import.meta.url), 'utf8');
+    await pool.query(seed);
+
+    await t.test('demo seed creates pending, paid, and reviewed reservations without duplicating them', async () => {
+        const getDemoBookings = async () => (await pool.query(`
+            SELECT c.court_name, b.booking_id, b.booking_source, b.status,
+                   b.starts_at, b.ends_at, b.customer_id, b.walk_in_name, b.total_amount,
+                   p.amount, p.payment_method, p.payment_status, p.payment_date, r.rating,
+                   cash.payment_id IS NOT NULL AS in_cash_ledger
+            FROM booking b
+            JOIN facility_court c USING (court_id)
+            JOIN user_account desk ON desk.user_id = b.created_by_staff_id
+            JOIN payment p USING (booking_id)
+            LEFT JOIN review_rating r USING (booking_id)
+            LEFT JOIN vw_pending_cash_payments cash USING (booking_id)
+            WHERE desk.email = 'demo-front-desk@example.test'
+            ORDER BY c.court_name, b.starts_at
+        `)).rows;
+
+        const seeded = await getDemoBookings();
+        assert.equal(seeded.length, 4);
+        assert.ok(seeded.every((entry) => entry.booking_source === 'WhatsApp/Walk-in'
+            && entry.payment_method === 'Cash' && entry.amount === entry.total_amount));
+
+        const pending = seeded.find((entry) => entry.status === 'Reserved');
+        assert.equal(pending.court_name, 'Padel Court 3');
+        assert.equal(pending.customer_id, null);
+        assert.equal(pending.walk_in_name, 'Demo Walk-in Guest');
+        assert.equal(pending.payment_status, 'Pending');
+        assert.equal(pending.payment_date, null);
+        assert.equal(pending.in_cash_ledger, true);
+        assert.ok(pending.starts_at.getTime() > Date.now());
+
+        const confirmed = seeded.find((entry) => entry.status === 'Confirmed');
+        assert.equal(confirmed.court_name, 'Padel Court 4');
+        assert.ok(confirmed.customer_id);
+        assert.equal(confirmed.payment_status, 'Paid');
+        assert.ok(confirmed.payment_date);
+        assert.ok(confirmed.starts_at.getTime() > Date.now());
+        assert.equal(confirmed.ends_at - confirmed.starts_at, 90 * 60 * 1000);
+
+        const completed = seeded.filter((entry) => entry.status === 'Completed');
+        assert.deepEqual(completed.map((entry) => entry.rating), [5, 4]);
+        assert.ok(completed.every((entry) => entry.customer_id && entry.ends_at.getTime() < Date.now()
+            && entry.payment_status === 'Paid'));
+        assert.equal(seeded.filter((entry) => entry.in_cash_ledger).length, 1);
+
+        await pool.query(seed);
+        assert.deepEqual(await getDemoBookings(), seeded);
+    });
 
     server = createApp({ pool }).listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -350,7 +399,7 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
             assert.equal(day.operating_date, operatingDate);
             assert.equal(Date.parse(day.opens_at), Date.parse(operatingDate + 'T07:00:00+05:00'));
             assert.equal(Date.parse(day.closes_at), Date.parse(nextDate + 'T04:00:00+05:00'));
-            assert.deepEqual(day.courts.map((court) => court.court_id), [1, 2, 3, 4, 5]);
+            assert.deepEqual(day.courts.map((court) => court.court_id), [1, 2, 3, 4, 5, 6, 7]);
             assert.deepEqual(day.courts.find((court) => court.court_id === 4).bookings, []);
 
             const court2 = day.courts.find((court) => court.court_id === 2);
@@ -560,13 +609,15 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
         const allResponse = await getCourts();
         assert.equal(allResponse.status, 200);
         const all = await allResponse.json();
-        assert.equal(all.length, 6);
+        assert.equal(all.length, 8);
         assert.deepEqual([...new Set(all.map((court) => court.sport_type))], ['Padel', 'Futsal', 'Cricket', 'Tennis']);
 
         const padelResponse = await getCourts('?sport=pAdEl');
         assert.equal(padelResponse.status, 200);
         const padel = await padelResponse.json();
-        assert.deepEqual(padel.map((court) => court.court_name), ['Padel Court 1', 'Padel Court 2']);
+        assert.deepEqual(padel.map((court) => court.court_name), [
+            'Padel Court 1', 'Padel Court 2', 'Padel Court 3', 'Padel Court 4',
+        ]);
         assert.equal(padel[0].hourly_rate, '6000.00');
         assert.equal(padel[0].status, 'Active');
         assert.equal(padel[0].average_rating, 0);
@@ -575,6 +626,7 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
         assert.equal(racket.is_included, true);
         assert.equal(racket.rental_rate, '0.00');
         assert.equal(racket.stock_qty, 4);
+        assert.deepEqual(padel.slice(2).map((court) => [court.average_rating, court.review_count]), [[5, 1], [4, 1]]);
 
         const futsalResponse = await getCourts('?sport=Futsal');
         assert.equal(futsalResponse.status, 200);

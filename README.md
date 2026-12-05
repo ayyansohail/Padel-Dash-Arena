@@ -14,7 +14,13 @@ psql -h 127.0.0.1 -U postgres -d padel_dash -v ON_ERROR_STOP=1 -f schema.sql -f 
 
 For an existing database, apply only the migrations you have yet to run, in numeric order. If verified reviews are already set up, apply `migrations/005_cancelled_booking_cleanup.sql`.
 
-You can rerun `seed.sql` to add missing demo courts, equipment, and two demo coaches. The equipment uses sample stock and PKR rental rates, and the demo coaches have sign-in disabled.
+### Demo data
+
+The seed includes Padel Courts 1–4, the futsal arena, the indoor cricket pitch, the tennis court, sample equipment, and two demo coaches. Demo accounts have sign-in disabled. Use a separately provisioned FrontDesk account to open the staff schedule.
+
+On the first seed run, select the next Karachi operating date in the staff schedule to see a guest walk-in at 18:00 on Padel Court 3 with cash pending, and a confirmed WhatsApp booking at 23:30 on Padel Court 4 with cash paid. The court explorer shows one verified review for each of those courts from earlier completed bookings.
+
+Rerunning `seed.sql` keeps existing demo records and adds missing booking examples where the slots are available.
 
 Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm start` to serve the API at `http://127.0.0.1:3001`. During frontend development, the Next.js server can proxy `/api` to the local Express server.
 
