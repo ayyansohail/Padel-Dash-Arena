@@ -23,4 +23,10 @@ FROM (VALUES
 JOIN facility_court c USING (court_name)
 ON CONFLICT (court_id, item_name) DO NOTHING;
 
+INSERT INTO user_account (full_name, email, phone, password_hash, user_type, staff_role)
+VALUES
+    ('Demo Coach One', 'demo-coach-one@example.test', '+923000000301', 'login-disabled', 'Staff', 'Coach'),
+    ('Demo Coach Two', 'demo-coach-two@example.test', '+923000000302', 'login-disabled', 'Staff', 'Coach')
+ON CONFLICT DO NOTHING;
+
 COMMIT;

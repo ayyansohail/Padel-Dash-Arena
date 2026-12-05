@@ -594,6 +594,47 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
         assert.equal((await getCourts('?sport=Padel&sport=Tennis')).status, 400);
     });
 
+    await t.test('coach selection respects overnight availability and cross-court conflicts', async () => {
+        const getCoaches = (params = {}) => fetch(baseUrl + '/api/coaches?' + new URLSearchParams(params));
+        const listCoaches = async (params) => {
+            const response = await getCoaches(params);
+            assert.equal(response.status, 200);
+            return response.json();
+        };
+        const roster = await listCoaches();
+        assert.deepEqual(roster.map((entry) => entry.full_name), ['Demo Coach One', 'Demo Coach Two', 'Test Coach']);
+        for (const entry of roster) {
+            assert.deepEqual(Object.keys(entry).sort(), ['coach_id', 'full_name']);
+        }
+        const [coach, otherCoach] = roster;
+        const slot = { operatingDate, startTime: '02:30', durationMinutes: 60 };
+        assert.equal((await getCoaches({ operatingDate })).status, 400);
+        assert.equal((await getCoaches({ ...slot, durationMinutes: 30 })).status, 400);
+        assert.equal((await getCoaches({ ...slot, startTime: '03:30' })).status, 400);
+        assert.equal((await getCoaches({ ...slot, operatingDate: '2020-01-01' })).status, 400);
+        assert.deepEqual(await listCoaches(slot), roster);
+
+        const booked = await postBooking({ ...slot, courtId: 4, coachId: coach.coach_id });
+        assert.equal(booked.status, 201);
+        const assigned = await booked.json();
+        const nextDate = new Date(Date.parse(operatingDate) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        assert.equal(Date.parse(assigned.starts_at), Date.parse(nextDate + 'T02:30:00+05:00'));
+        assert.equal(assigned.staff_coach_id, coach.coach_id);
+        assert.equal(booking.staff_coach_id, null);
+        assert.deepEqual(await listCoaches(), roster);
+        const available = await listCoaches({ ...slot, startTime: '02:00' });
+        assert.equal(available.some((entry) => entry.coach_id === coach.coach_id), false);
+        assert.equal(available.some((entry) => entry.coach_id === otherCoach.coach_id), true);
+        assert.deepEqual(await listCoaches({ ...slot, startTime: '01:30' }), roster);
+
+        const conflict = await postBooking({ ...slot, courtId: 5, coachId: coach.coach_id });
+        assert.equal(conflict.status, 409);
+        assert.equal((await conflict.json()).code, 'coach_conflict');
+        assert.equal((await cancel(assigned.booking_id)).status, 200);
+        assert.deepEqual(await listCoaches(slot), roster);
+        assert.equal((await postBooking({ ...slot, courtId: 5, coachId: coach.coach_id })).status, 201);
+    });
+
     await pool.query('UPDATE account_session SET expires_at = now() WHERE user_id = $1', [customer.customerId]);
     assert.equal((await postBooking()).status, 401);
     assert.equal((await cancel(booking.booking_id)).status, 401);

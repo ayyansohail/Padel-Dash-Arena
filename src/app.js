@@ -90,6 +90,49 @@ export function createApp({ pool }) {
         res.json({ ...rows[0], operating_date: operatingDate });
     });
 
+    app.get('/api/coaches', async (req, res) => {
+        const { operatingDate, startTime, durationMinutes } = req.query;
+        const hasSlot = operatingDate !== undefined || startTime !== undefined || durationMinutes !== undefined;
+        const duration = typeof durationMinutes === 'string' ? Number(durationMinutes) : null;
+        if (hasSlot && (!isOperatingDate(operatingDate) || !isStartTime(startTime)
+            || durationMinutes !== String(duration) || !durations.includes(duration))) {
+            return res.status(400).json({
+                error: 'Provide operatingDate, startTime, and a durationMinutes value of 60, 90, or 120 together.',
+            });
+        }
+
+        const { rows: [{ valid, coaches }] } = await pool.query(`
+            WITH requested_start AS (
+                SELECT ($1::date + $2::time + CASE WHEN $2::time < time '04:00'
+                    THEN interval '1 day' ELSE interval '0' END) AT TIME ZONE 'Asia/Karachi' AS starts_at
+            ), slot AS (
+                SELECT CASE WHEN starts_at IS NOT NULL THEN tstzrange(
+                    starts_at, starts_at + make_interval(mins => $3::integer), '[)'
+                ) END AS span
+                FROM requested_start
+            )
+            SELECT (slot.span IS NULL OR (lower(slot.span) > statement_timestamp()
+                       AND slot.span <@ arena_hours($1::date))) AS valid,
+                   (
+                       SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                           'coach_id', u.user_id, 'full_name', u.full_name
+                       ) ORDER BY u.full_name, u.user_id), '[]'::jsonb)
+                       FROM user_account u
+                       WHERE u.user_type = 'Staff' AND u.staff_role = 'Coach'
+                         AND NOT EXISTS (
+                             SELECT 1 FROM booking b
+                             WHERE b.staff_coach_id = u.user_id AND b.status <> 'Cancelled'
+                               AND tstzrange(b.starts_at, b.ends_at, '[)') && slot.span
+                         )
+                   ) AS coaches
+            FROM slot
+        `, [operatingDate ?? null, startTime ?? null, duration]);
+        if (!valid) {
+            return res.status(400).json({ error: 'The requested slot must be in the future and fit within arena hours.' });
+        }
+        res.json(coaches);
+    });
+
     app.get('/api/bookings', requireCustomer, async (_req, res) => {
         const { rows } = await pool.query(`
             SELECT b.booking_id, b.court_id, c.court_name, c.sport_type,

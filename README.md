@@ -4,7 +4,7 @@ Express and PostgreSQL backend for local development. Customers can manage their
 
 ## Local setup
 
-Use Node.js 22+ and PostgreSQL 16+ with the `btree_gist` extension available. From this directory, create an empty database and apply the schema, migrations, and sample courts and equipment:
+Use Node.js 22+ and PostgreSQL 16+ with the `btree_gist` extension available. From this directory, create an empty database and apply the schema, migrations, and demo seed:
 
 ```sh
 npm ci
@@ -14,7 +14,7 @@ psql -h 127.0.0.1 -U postgres -d padel_dash -v ON_ERROR_STOP=1 -f schema.sql -f 
 
 For an existing database, apply only the migrations you have yet to run, in numeric order. If verified reviews are already set up, apply `migrations/005_cancelled_booking_cleanup.sql`.
 
-You can rerun `seed.sql` to add any missing demo courts and equipment, using sample stock and PKR rental rates.
+You can rerun `seed.sql` to add missing demo courts, equipment, and two demo coaches. The equipment uses sample stock and PKR rental rates, and the demo coaches have sign-in disabled.
 
 Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm start` to serve the API at `http://127.0.0.1:3001`. During frontend development, the Next.js server can proxy `/api` to the local Express server.
 
@@ -26,6 +26,7 @@ Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm
 | POST | `/api/auth/login` | Validates credentials and returns `{ token, expiresAt, customer }` |
 | GET | `/api/courts` | Courts with rates, status, verified ratings, and equipment. Supports an optional `sport` filter |
 | GET | `/api/courts/:courtId/availability?operatingDate=YYYY-MM-DD` | Operating hours, court status, and occupied intervals |
+| GET | `/api/coaches` | Coach IDs and names, optionally filtered by an upcoming booking slot |
 | GET | `/api/bookings` | Lists the signed-in customer's bookings, most recent start time first |
 | POST | `/api/bookings` | Requires a valid customer token. Returns a `Reserved` booking and a `Pending` payment with HTTP 201 |
 | POST | `/api/bookings/:bookingId/cancel` | Cancels an eligible booking owned by the signed-in customer and releases its slot |
@@ -66,6 +67,10 @@ Send the following JSON with the authorization header. Replace the example opera
 ```
 
 `operatingDate` is the Karachi calendar date the arena **opens**. Times from 00:00 through 03:59 belong to the following calendar date, and a booking may end at 04:00 exactly. Supported durations are 60, 90, and 120 minutes. The optional `coachId` must identify a staff coach. The default payment method is Cash. Card and App Wallet can be recorded as pending methods for development.
+
+To populate the coach selector for a slot, call `GET /api/coaches?operatingDate=2027-01-15&startTime=23:30&durationMinutes=90`, using your selected future operating date. It returns an array of `{ coach_id, full_name }` for coaches with no overlapping bookings on any court. Send the chosen `coach_id` as `coachId` when booking, or omit it to book without a coach. PostgreSQL checks for conflicts again when creating the booking. If someone books the coach first, the booking returns HTTP 409 with `coach_conflict`.
+
+Omit all three query parameters to view the full roster. An incomplete, invalid, past, or out-of-hours slot returns HTTP 400.
 
 The database calculates the price from the court rate and duration. Monetary values are decimal strings in PKR. Availability is a snapshot. PostgreSQL enforces conflicts when the booking is inserted, so a competing request receives HTTP 409. Back-to-back slots are allowed, and cancelled bookings release their slots. Reserved bookings continue to hold their slot until their status changes.
 
