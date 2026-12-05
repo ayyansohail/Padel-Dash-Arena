@@ -4,7 +4,7 @@ Express and PostgreSQL backend for local development. Customers can manage their
 
 ## Local setup
 
-Use Node.js 22+ and PostgreSQL 16+ with the `btree_gist` extension available. From this directory, create an empty database and apply the schema, migrations, and sample courts once:
+Use Node.js 22+ and PostgreSQL 16+ with the `btree_gist` extension available. From this directory, create an empty database and apply the schema, migrations, and sample courts and equipment:
 
 ```sh
 npm ci
@@ -14,6 +14,8 @@ psql -h 127.0.0.1 -U postgres -d padel_dash -v ON_ERROR_STOP=1 -f schema.sql -f 
 
 For an existing database, apply only the migrations you have yet to run, in numeric order. If verified reviews are already set up, apply `migrations/005_cancelled_booking_cleanup.sql`.
 
+You can rerun `seed.sql` to add any missing demo courts and equipment, using sample stock and PKR rental rates.
+
 Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm start` to serve the API at `http://127.0.0.1:3001`. During frontend development, the Next.js server can proxy `/api` to the local Express server.
 
 ## API
@@ -22,7 +24,7 @@ Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm
 | --- | --- | --- |
 | POST | `/api/auth/register` | Creates a customer account and returns `{ customer }` with HTTP 201 |
 | POST | `/api/auth/login` | Validates credentials and returns `{ token, expiresAt, customer }` |
-| GET | `/api/courts` | Courts with hourly PKR rates and maintenance status |
+| GET | `/api/courts` | Courts with rates, status, verified ratings, and equipment. Supports an optional `sport` filter |
 | GET | `/api/courts/:courtId/availability?operatingDate=YYYY-MM-DD` | Operating hours, court status, and occupied intervals |
 | GET | `/api/bookings` | Lists the signed-in customer's bookings, most recent start time first |
 | POST | `/api/bookings` | Requires a valid customer token. Returns a `Reserved` booking and a `Pending` payment with HTTP 201 |
@@ -36,6 +38,12 @@ Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm
 | DELETE | `/api/staff/bookings/:bookingId` | Removes an eligible cancelled booking and its pending payment |
 | GET | `/api/staff/payments/cash/pending` | Lists cash payments still pending on reserved bookings |
 | POST | `/api/staff/payments/:paymentId/mark-cash-paid` | Records cash received and confirms the reservation |
+
+### Explore courts
+
+Use `GET /api/courts?sport=Padel` to filter by sport. The filter accepts `Padel`, `Futsal`, `Cricket` (indoor cricket), or `Tennis`, regardless of case. Omit the filter to list all courts. An unsupported sport returns HTTP 400.
+
+Each court includes numeric `average_rating` and `review_count` from verified reviews on completed bookings. Both are 0 for an unrated court. The `equipment` array contains each item's `equipment_id`, `item_name`, `stock_qty`, `is_included`, and `rental_rate` as a PKR decimal string. A court without equipment returns an empty array.
 
 ### Register and sign in
 

@@ -4,6 +4,7 @@ import { createBooking, durations, isId, isOperatingDate, isStartTime } from './
 import { createStaffRouter } from './staff.js';
 
 const paymentMethods = ['Cash', 'Card', 'App Wallet'];
+const sportTypes = ['Padel', 'Futsal', 'Cricket', 'Tennis'];
 
 const bookingErrors = {
     '22023': [400, 'invalid_booking'],
@@ -34,11 +35,31 @@ export function createApp({ pool }) {
     app.use('/api/auth', router);
     app.use('/api/staff', createStaffRouter({ pool, requireCashStaff }));
 
-    app.get('/api/courts', async (_req, res) => {
+    app.get('/api/courts', async (req, res) => {
+        const { sport } = req.query;
+        const requestedSport = typeof sport === 'string' ? sport.trim().toLowerCase() : null;
+        const sportType = sportTypes.find((type) => type.toLowerCase() === requestedSport);
+        if (sport !== undefined && !sportType) {
+            return res.status(400).json({ error: 'Sport must be Padel, Futsal, Cricket, or Tennis.' });
+        }
+
         const { rows } = await pool.query(`
-            SELECT court_id, court_name, sport_type, hourly_rate, status
-            FROM facility_court ORDER BY court_id
-        `);
+            SELECT c.court_id, c.court_name, c.sport_type, c.hourly_rate, c.status,
+                   COALESCE(v.avg_rating, 0)::double precision AS average_rating,
+                   COALESCE(v.review_count, 0)::integer AS review_count,
+                   COALESCE((
+                       SELECT jsonb_agg(jsonb_build_object(
+                           'equipment_id', e.equipment_id, 'item_name', e.item_name,
+                           'stock_qty', e.stock_qty, 'is_included', e.is_included,
+                           'rental_rate', e.rental_rate::text
+                       ) ORDER BY e.item_name)
+                       FROM equipment e WHERE e.court_id = c.court_id
+                   ), '[]'::jsonb) AS equipment
+            FROM facility_court c
+            LEFT JOIN vw_court_ratings_summary v USING (court_id)
+            WHERE ($1::varchar IS NULL OR c.sport_type = $1)
+            ORDER BY c.court_id
+        `, [sportType ?? null]);
         res.json(rows);
     });
 

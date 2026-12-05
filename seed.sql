@@ -6,6 +6,21 @@ VALUES
     ('Padel Court 2', 'Padel', 6000),
     ('Futsal Arena', 'Futsal', 4500),
     ('Indoor Cricket Pitch', 'Cricket', 4000),
-    ('Tennis Court', 'Tennis', 3500);
+    ('Tennis Court', 'Tennis', 3500)
+ON CONFLICT (court_name) DO NOTHING;
+
+INSERT INTO equipment (court_id, item_name, stock_qty, rental_rate, is_included)
+SELECT c.court_id, gear.item_name, gear.stock_qty, gear.rental_rate, gear.is_included
+FROM (VALUES
+    ('Padel Court 1', 'Padel Rackets', 4, 0, true),
+    ('Padel Court 1', 'Padel Balls', 6, 0, true),
+    ('Padel Court 2', 'Padel Rackets', 4, 0, true),
+    ('Padel Court 2', 'Padel Balls', 6, 0, true),
+    ('Futsal Arena', 'Futsal Bibs', 12, 250, false),
+    ('Indoor Cricket Pitch', 'Cricket Bats', 4, 300, false),
+    ('Tennis Court', 'Tennis Rackets', 4, 350, false)
+) AS gear(court_name, item_name, stock_qty, rental_rate, is_included)
+JOIN facility_court c USING (court_name)
+ON CONFLICT (court_id, item_name) DO NOTHING;
 
 COMMIT;

@@ -550,6 +550,50 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
         });
     });
 
+    await t.test('court explorer filters by sport and returns verified ratings and equipment', async () => {
+        await pool.query(`
+            INSERT INTO facility_court (court_name, sport_type, hourly_rate)
+            VALUES ('Unstocked Tennis Court', 'Tennis', 3500)
+        `);
+
+        const getCourts = (filter = '') => fetch(baseUrl + '/api/courts' + filter);
+        const allResponse = await getCourts();
+        assert.equal(allResponse.status, 200);
+        const all = await allResponse.json();
+        assert.equal(all.length, 6);
+        assert.deepEqual([...new Set(all.map((court) => court.sport_type))], ['Padel', 'Futsal', 'Cricket', 'Tennis']);
+
+        const padelResponse = await getCourts('?sport=pAdEl');
+        assert.equal(padelResponse.status, 200);
+        const padel = await padelResponse.json();
+        assert.deepEqual(padel.map((court) => court.court_name), ['Padel Court 1', 'Padel Court 2']);
+        assert.equal(padel[0].hourly_rate, '6000.00');
+        assert.equal(padel[0].status, 'Active');
+        assert.equal(padel[0].average_rating, 0);
+        assert.equal(padel[0].review_count, 0);
+        const racket = padel[0].equipment.find((item) => item.item_name === 'Padel Rackets');
+        assert.equal(racket.is_included, true);
+        assert.equal(racket.rental_rate, '0.00');
+        assert.equal(racket.stock_qty, 4);
+
+        const futsalResponse = await getCourts('?sport=Futsal');
+        assert.equal(futsalResponse.status, 200);
+        const futsal = await futsalResponse.json();
+        assert.equal(futsal.length, 1);
+        assert.equal(futsal[0].average_rating, 5);
+        assert.equal(futsal[0].review_count, 1);
+        assert.deepEqual(futsal[0].equipment.map(({ equipment_id, ...item }) => item), [{
+            item_name: 'Futsal Bibs', is_included: false, rental_rate: '250.00', stock_qty: 12,
+        }]);
+
+        const cricket = all.find((court) => court.sport_type === 'Cricket');
+        assert.equal(cricket.average_rating, 0);
+        assert.equal(cricket.review_count, 0);
+        assert.deepEqual(all.find((court) => court.court_name === 'Unstocked Tennis Court').equipment, []);
+        assert.equal((await getCourts('?sport=Squash')).status, 400);
+        assert.equal((await getCourts('?sport=Padel&sport=Tennis')).status, 400);
+    });
+
     await pool.query('UPDATE account_session SET expires_at = now() WHERE user_id = $1', [customer.customerId]);
     assert.equal((await postBooking()).status, 401);
     assert.equal((await cancel(booking.booking_id)).status, 401);
