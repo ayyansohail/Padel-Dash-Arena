@@ -3,7 +3,6 @@ import { createAuth } from './auth.js';
 import { createBooking, durations, isId, isOperatingDate, isStartTime } from './booking.js';
 import { createStaffRouter } from './staff.js';
 
-const paymentMethods = ['Cash', 'Card', 'App Wallet'];
 const sportTypes = ['Padel', 'Futsal', 'Cricket', 'Tennis'];
 
 const bookingErrors = {
@@ -168,9 +167,15 @@ export function createApp({ pool }) {
         } = req.body ?? {};
         if (!isId(courtId) || (coachId !== null && !isId(coachId)) || !isOperatingDate(operatingDate)
             || !isStartTime(startTime)
-            || !durations.includes(durationMinutes) || !paymentMethods.includes(paymentMethod)) {
+            || !durations.includes(durationMinutes)) {
             return res.status(400).json({
-                error: 'Provide a valid courtId, operatingDate, startTime, durationMinutes, coachId and paymentMethod.',
+                error: 'Provide a valid courtId, operatingDate, startTime, durationMinutes, and optional coachId.',
+            });
+        }
+        if (paymentMethod !== 'Cash') {
+            return res.status(400).json({
+                code: 'payment_method_not_supported',
+                error: 'MVP checkout accepts cash only.',
             });
         }
 

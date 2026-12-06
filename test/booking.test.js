@@ -167,6 +167,12 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
     assert.equal((await postBooking({}, 'x'.repeat(43))).status, 401);
     assert.equal((await fetch(baseUrl + '/api/bookings')).status, 401);
 
+    for (const paymentMethod of ['Card', 'App Wallet']) {
+        const unsupported = await postBooking({ paymentMethod });
+        assert.equal(unsupported.status, 400);
+        assert.equal((await unsupported.json()).code, 'payment_method_not_supported');
+    }
+
     const overnight = await postBooking({ customerId: otherCustomer.customerId });
     const booking = await overnight.json();
     assert.equal(overnight.status, 201, JSON.stringify(booking));
@@ -180,6 +186,7 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
     assert.equal(Date.parse(booking.ends_at) - Date.parse(booking.starts_at), 90 * 60 * 1000);
     assert.equal(booking.total_amount, '9000.00');
     assert.equal(booking.payment.amount, '9000.00');
+    assert.equal(booking.payment.payment_method, 'Cash');
     assert.equal(booking.payment.payment_status, 'Pending');
 
     const availability = await fetch(baseUrl + '/api/courts/1/availability?operatingDate=' + operatingDate);
@@ -188,7 +195,7 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
     assert.equal(occupied.length, 1);
     assert.equal(Date.parse(occupied[0].ends_at), Date.parse(booking.ends_at));
     assert.equal((await postBooking({ startTime: '00:30' })).status, 409);
-    assert.equal((await postBooking({ startTime: '01:00', durationMinutes: 60 })).status, 201);
+    assert.equal((await postBooking({ startTime: '01:00', durationMinutes: 60, paymentMethod: 'Cash' })).status, 201);
     assert.equal((await postBooking({ startTime: '03:30', durationMinutes: 60 })).status, 400);
     assert.equal((await postBooking({ startTime: '03:00', durationMinutes: 60 })).status, 201);
     assert.equal((await postBooking({ operatingDate: '2099-02-30' })).status, 400);
@@ -379,9 +386,14 @@ test('authenticated bookings, cancellation, staff cash payments, and verified re
         assert.equal(linkedInList.status, 'Confirmed');
         assert.equal(linkedInList.payment.payment_status, 'Paid');
 
-        const cardBooking = await postBooking({ courtId: 3, paymentMethod: 'Card' });
-        assert.equal(cardBooking.status, 201);
-        assert.equal((await cashPaid((await cardBooking.json()).payment.payment_id)).status, 409);
+        // Create a legacy card reservation directly because new checkout requests accept only cash.
+        const { rows: [{ result: legacyCardBooking }] } = await pool.query(
+            "CALL sp_create_booking_with_payment($1, 3, NULL, $2, '23:30', 90, 'Card', 'Online', NULL)",
+            [customer.customerId, operatingDate],
+        );
+        const legacyInList = (await list(token)).find((item) => item.booking_id === legacyCardBooking.booking_id);
+        assert.equal(legacyInList.payment.payment_method, 'Card');
+        assert.equal((await cashPaid(legacyCardBooking.payment.payment_id)).status, 409);
         assert.equal((await cashPaid(winner.payment.payment_id)).status, 409);
 
         await staffTest.test('arena schedule includes empty courts, overnight bookings, and payment statuses', async () => {

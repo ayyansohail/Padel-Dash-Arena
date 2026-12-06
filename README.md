@@ -34,7 +34,7 @@ Copy `.env.example` to `.env` and set `DATABASE_URL` for your database. Run `npm
 | GET | `/api/courts/:courtId/availability?operatingDate=YYYY-MM-DD` | Operating hours, court status, and occupied intervals |
 | GET | `/api/coaches` | Coach IDs and names, optionally filtered by an upcoming booking slot |
 | GET | `/api/bookings` | Lists the signed-in customer's bookings, most recent start time first |
-| POST | `/api/bookings` | Requires a valid customer token. Returns a `Reserved` booking and a `Pending` payment with HTTP 201 |
+| POST | `/api/bookings` | Requires a valid customer token. Returns a `Reserved` booking and a `Pending` cash payment with HTTP 201 |
 | POST | `/api/bookings/:bookingId/cancel` | Cancels an eligible booking owned by the signed-in customer and releases its slot |
 | POST | `/api/bookings/:bookingId/review` | Saves one review for a completed booking owned by the signed-in customer |
 | POST | `/api/auth/staff/login` | Returns a staff bearer token for a provisioned staff account |
@@ -72,7 +72,9 @@ Send the following JSON with the authorization header. Replace the example opera
 }
 ```
 
-`operatingDate` is the Karachi calendar date the arena **opens**. Times from 00:00 through 03:59 belong to the following calendar date, and a booking may end at 04:00 exactly. Supported durations are 60, 90, and 120 minutes. The optional `coachId` must identify a staff coach. The default payment method is Cash. Card and App Wallet can be recorded as pending methods for development.
+`operatingDate` is the Karachi calendar date the arena **opens**. Times from 00:00 through 03:59 belong to the following calendar date, and a booking may end at 04:00 exactly. Supported durations are 60, 90, and 120 minutes. The optional `coachId` must identify a staff coach.
+
+MVP checkout is cash-only. Send `"paymentMethod": "Cash"` or omit the field to use Cash. Card and App Wallet requests return HTTP 400 with `payment_method_not_supported` before a reservation is created. The booking is `Reserved` with a `Pending` cash payment until staff record payment at the desk, which confirms the reservation.
 
 To populate the coach selector for a slot, call `GET /api/coaches?operatingDate=2027-01-15&startTime=23:30&durationMinutes=90`, using your selected future operating date. It returns an array of `{ coach_id, full_name }` for coaches with no overlapping bookings on any court. Send the chosen `coach_id` as `coachId` when booking, or omit it to book without a coach. PostgreSQL checks for conflicts again when creating the booking. If someone books the coach first, the booking returns HTTP 409 with `coach_conflict`.
 
