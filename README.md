@@ -4,15 +4,15 @@ Express and PostgreSQL backend for local development. Customers can manage their
 
 ## Local setup
 
-Use Node.js 22+ and PostgreSQL 16+ with the `btree_gist` extension available. From this directory, create an empty database and apply the schema, migrations, and demo seed:
+Use Node.js 22+ and PostgreSQL 16+ with the `btree_gist` extension available. For a fresh database, run the submission bundle followed by the demo seed.
 
 ```sh
 npm ci
 createdb -h 127.0.0.1 -U postgres padel_dash
-psql -h 127.0.0.1 -U postgres -d padel_dash -v ON_ERROR_STOP=1 -f schema.sql -f migrations/001_customer_sessions.sql -f migrations/002_customer_booking_cancellation.sql -f migrations/003_staff_cash_workflow.sql -f migrations/004_verified_reviews.sql -f migrations/005_cancelled_booking_cleanup.sql -f seed.sql
+psql -h 127.0.0.1 -U postgres -d padel_dash -v ON_ERROR_STOP=1 -f submission.sql -f seed.sql
 ```
 
-For an existing database, apply only the migrations you have yet to run, in numeric order. If verified reviews are already set up, apply `migrations/005_cancelled_booking_cleanup.sql`.
+`submission.sql` combines `schema.sql` and migrations 001 through 005 in one transaction. Include it with `seed.sql` in the submission. For an existing database, apply only the migrations you have yet to run, in numeric order.
 
 ### Demo data
 
