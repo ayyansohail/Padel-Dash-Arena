@@ -1,0 +1,15 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --maidan-blue: #1298dc;
+  --maidan-blue-dark: #0e7fb9;
+  --maidan-bg: #f3f5f7;
+}
+
+body {
+  background-color: var(--maidan-bg);
+  color: #1e293b;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
