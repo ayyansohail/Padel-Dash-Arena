@@ -9,7 +9,7 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        maidan: {
+        brand: {
           blue: "#1298DC",
           blueDark: "#0E7FB9",
           bg: "#F3F5F7",

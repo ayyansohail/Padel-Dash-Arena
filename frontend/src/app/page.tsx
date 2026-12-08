@@ -20,7 +20,7 @@ type TabId = "home" | "bookings" | "classes" | "profile";
 
 const PROMO_SLIDES = [
   {
-    badge: "PADEL DASH ACADEMY",
+    badge: "PADEL SPACE ACADEMY",
     title: "GROUP SESSIONS & 1-ON-1 COACHING",
     subtitle: "MON TO FRI • 5 PM TO 8 PM",
     cta: "CALL/WHATSAPP ON: +92 300 8230382",
@@ -37,7 +37,7 @@ const PROMO_SLIDES = [
 
 const SPORTS = ["All", "Padel", "Futsal", "Cricket", "Tennis"] as const;
 
-export default function MaidanArenaPage() {
+export default function PadelSpacePage() {
   const [token, setToken] = useState<string | null>(null);
   const [customer, setCustomer] = useState<CustomerProfile | null>(null);
 
@@ -209,12 +209,12 @@ export default function MaidanArenaPage() {
       <header className="bg-[#1298DC] text-white sticky top-0 z-30 shadow-sm">
         <div className="max-w-4xl mx-auto px-4 py-3.5 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <span className="text-3xl font-black tracking-tight leading-none">
-              میدان
+            <span className="text-xl sm:text-3xl font-black tracking-tight leading-none">
+              Padel Space
             </span>
             <div className="border-l border-white/30 pl-3">
               <p className="text-xs font-extrabold tracking-wider uppercase">
-                PADEL DASH ARENA
+                MULTI-SPORT ARENA
               </p>
               <p className="text-[11px] text-white/85">
                 Padel • Futsal • Indoor Cricket • Tennis
@@ -310,7 +310,7 @@ export default function MaidanArenaPage() {
                   </p>
                 </div>
                 <div className="text-right shrink-0 hidden sm:block">
-                  <span className="text-3xl font-black text-white/25">میدان</span>
+                  <span className="text-2xl font-black text-white/25">Padel Space</span>
                 </div>
               </div>
 
@@ -332,7 +332,7 @@ export default function MaidanArenaPage() {
             <section>
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-base font-bold text-slate-800">
-                  Padel Dash Multi-Sport Courts
+                  Padel Space Multi-Sport Courts
                 </h3>
                 <span className="text-xs text-slate-500 font-medium">
                   Karachi • 7 AM – 4 AM
@@ -555,7 +555,7 @@ export default function MaidanArenaPage() {
           <section className="space-y-4">
             <div className="bg-gradient-to-r from-[#0E6A47] to-[#0A4D33] text-white rounded-2xl p-5">
               <h2 className="text-lg font-black">
-                Padel Dash Coaching &amp; Academy
+                Padel Space Coaching &amp; Academy
               </h2>
               <p className="text-xs text-white/85 mt-1">
                 Assign an available coach when booking any court slot, or

@@ -244,7 +244,7 @@ export default function BookingModal({
 
             <a
               href={`https://wa.me/923008230382?text=${encodeURIComponent(
-                `Hi Padel Dash! I want to confirm ${court.court_name} (${court.sport_type}) on ${operatingDate} at ${selectedSlot} (${durationMinutes} mins).`
+                `Hi Padel Space! I want to confirm ${court.court_name} (${court.sport_type}) on ${operatingDate} at ${selectedSlot} (${durationMinutes} mins).`
               )}`}
               target="_blank"
               rel="noreferrer"

@@ -217,7 +217,7 @@ export default function StaffDeskPortalPage() {
         <div className="max-w-md w-full bg-white text-slate-900 rounded-3xl p-6 shadow-xl space-y-4">
           <div className="flex justify-between items-center">
             <h1 className="text-xl font-black text-[#1298DC]">
-              میدان Staff Cash Desk
+              Padel Space Staff Cash Desk
             </h1>
             <Link href="/" className="text-xs font-bold text-slate-500">
               ← Customer App
@@ -265,7 +265,7 @@ export default function StaffDeskPortalPage() {
       <header className="bg-[#1298DC] text-white px-4 py-3.5 shadow-sm">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="text-2xl font-black">میدان</span>
+            <span className="text-2xl font-black">Padel Space</span>
             <span className="text-xs font-extrabold uppercase tracking-wider bg-white/15 px-3 py-1 rounded-full">
               FrontDesk &amp; Operations Portal
             </span>

@@ -1,4 +1,4 @@
-# Padel Dash & Multi-Sport Arena — Maidan-Style TypeScript Frontend
+# Padel Space Multi-Sport Arena Frontend
 
 Next.js (App Router) + TypeScript + Tailwind CSS frontend built for the CS 341 Database Systems project, wired directly to the Express & PostgreSQL backend (`http://127.0.0.1:3001`).
 
@@ -6,7 +6,7 @@ Next.js (App Router) + TypeScript + Tailwind CSS frontend built for the CS 341 D
 Extract this `frontend/` folder directly into the root of your repository so your repo layout looks like:
 
 ```text
-padel-dash-repo/
+padel-space/
 ├── migrations/
 ├── scripts/
 ├── src/               # Express + PostgreSQL backend (port 3001)

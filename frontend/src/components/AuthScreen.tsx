@@ -76,11 +76,11 @@ export default function AuthScreen({
         </div>
 
         <div className="text-center mb-10">
-          <div className="text-6xl font-black tracking-tight leading-none mb-2">
-            میدان
+          <div className="text-4xl sm:text-6xl font-black tracking-tight leading-none mb-2">
+            Padel Space
           </div>
           <div className="text-xs uppercase tracking-[0.28em] text-white/85 font-semibold">
-            PADEL DASH &amp; MULTI-SPORT ARENA
+            MULTI-SPORT ARENA
           </div>
         </div>
 
