@@ -1,4 +1,11 @@
-import type { OccupiedInterval } from "@/types/arena";
+import type { CourtAvailabilityResponse } from "@/types/arena";
+
+const karachiTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Karachi",
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: true,
+});
 
 export const ARENA_SLOTS: string[] = [
   "07:00", "08:00", "09:00", "10:00", "11:00", "12:00",
@@ -41,24 +48,23 @@ export function toOperatingMinutes(hhmm: string): number {
 export function isSlotOccupied(
   slotHHMM: string,
   durationMinutes: number,
-  intervals: OccupiedInterval[]
+  availability: Pick<CourtAvailabilityResponse, "opens_at" | "closes_at" | "occupied">
 ): boolean {
-  const candidateStart = toOperatingMinutes(slotHHMM);
-  const candidateEnd = candidateStart + durationMinutes;
+  const opensAt = Date.parse(availability.opens_at);
+  const candidateStart = opensAt + (toOperatingMinutes(slotHHMM) - 7 * 60) * 60_000;
+  const candidateEnd = candidateStart + durationMinutes * 60_000;
 
-  // Arena closes at 04:00 (1680 operating minutes)
-  if (candidateEnd > 28 * 60) {
+  if (candidateStart < opensAt || candidateEnd > Date.parse(availability.closes_at)) {
     return true;
   }
 
-  return intervals.some((iv) => {
-    const rawStart = iv.start_time || iv.startTime || "";
-    const rawEnd = iv.end_time || iv.endTime || "";
-    if (!rawStart || !rawEnd) return false;
-    const busyStart = toOperatingMinutes(rawStart);
-    const busyEnd = toOperatingMinutes(rawEnd);
-    return candidateStart < busyEnd && candidateEnd > busyStart;
-  });
+  return availability.occupied.some(({ starts_at, ends_at }) =>
+    candidateStart < Date.parse(ends_at) && candidateEnd > Date.parse(starts_at)
+  );
+}
+
+export function formatBookingTime(timestamp: string): string {
+  return karachiTime.format(new Date(timestamp));
 }
 
 export function formatTime12h(hhmm: string): string {

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   apiFetch,
-  formatTime12h,
+  formatBookingTime,
   getKarachiOperatingDate,
 } from "@/lib/api";
 import type {
@@ -496,8 +496,8 @@ export default function StaffDeskPortalPage() {
                       >
                         <div>
                           <p className="font-bold text-slate-800">
-                            {formatTime12h(b.start_time)} –{" "}
-                            {formatTime12h(b.end_time)} ({b.status})
+                            {formatBookingTime(b.starts_at)} –{" "}
+                            {formatBookingTime(b.ends_at)} ({b.status})
                           </p>
                           <p className="text-slate-500">
                             {b.customer_name || b.guest_name || "Guest"} •{" "}

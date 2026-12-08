@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { apiFetch, formatTime12h } from "@/lib/api";
+import { apiFetch, formatBookingTime } from "@/lib/api";
 import type {
   Booking,
   Coach,
@@ -411,8 +411,8 @@ export default function MaidanArenaPage() {
                           {b.court_name || `Court #${b.court_id}`}
                         </p>
                         <p className="text-sm font-bold text-slate-800">
-                          {b.operating_date} • {formatTime12h(b.start_time)} –{" "}
-                          {formatTime12h(b.end_time)}
+                          {b.operating_date} • {formatBookingTime(b.starts_at)} –{" "}
+                          {formatBookingTime(b.ends_at)}
                         </p>
                         <p className="text-xs text-slate-500">
                           Rs. {Number(b.total_amount).toLocaleString()} •{" "}
@@ -483,8 +483,8 @@ export default function MaidanArenaPage() {
                         </h3>
                         <p className="text-xs text-slate-600 mt-0.5">
                           Date: <strong>{b.operating_date}</strong> •{" "}
-                          {formatTime12h(b.start_time)} –{" "}
-                          {formatTime12h(b.end_time)}
+                          {formatBookingTime(b.starts_at)} –{" "}
+                          {formatBookingTime(b.ends_at)}
                         </p>
                         {b.coach_name && (
                           <p className="text-xs text-emerald-700 font-medium mt-0.5">

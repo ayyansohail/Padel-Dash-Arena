@@ -26,18 +26,17 @@ export interface Court {
 }
 
 export interface OccupiedInterval {
-  start_time?: string;
-  end_time?: string;
-  startTime?: string;
-  endTime?: string;
+  starts_at: string;
+  ends_at: string;
 }
 
 export interface CourtAvailabilityResponse {
-  court_id?: number;
-  operating_date?: string;
-  status?: CourtStatus;
-  occupied?: OccupiedInterval[];
-  occupiedIntervals?: OccupiedInterval[];
+  court_id: number;
+  operating_date: string;
+  status: CourtStatus;
+  opens_at: string;
+  closes_at: string;
+  occupied: OccupiedInterval[];
 }
 
 export interface Coach {
@@ -94,8 +93,8 @@ export interface Booking {
   coach_id?: number | null;
   coach_name?: string | null;
   operating_date: string;
-  start_time: string;
-  end_time: string;
+  starts_at: string;
+  ends_at: string;
   status: BookingStatus;
   total_amount: string;
   payment: PaymentInfo | null;
@@ -106,8 +105,8 @@ export interface Booking {
 
 export interface StaffScheduleBooking {
   booking_id: number;
-  start_time: string;
-  end_time: string;
+  starts_at: string;
+  ends_at: string;
   status: BookingStatus;
   booking_source: string;
   customer_name?: string | null;
@@ -139,7 +138,7 @@ export interface PendingCashPayment {
   payment_status: PaymentStatus;
   court_name?: string;
   operating_date?: string;
-  start_time?: string;
+  starts_at?: string;
   customer_name?: string | null;
   guest_name?: string | null;
 }

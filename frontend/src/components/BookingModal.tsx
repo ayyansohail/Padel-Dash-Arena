@@ -12,7 +12,6 @@ import type {
   Coach,
   Court,
   CourtAvailabilityResponse,
-  OccupiedInterval,
 } from "@/types/arena";
 
 interface BookingModalProps {
@@ -35,13 +34,17 @@ export default function BookingModal({
   );
   const [selectedSlot, setSelectedSlot] = useState<string>("19:00");
   const [durationMinutes, setDurationMinutes] = useState<number>(60);
-  const [occupiedIntervals, setOccupiedIntervals] = useState<OccupiedInterval[]>(
-    []
-  );
+  const [availability, setAvailability] = useState<CourtAvailabilityResponse | null>(null);
   const [slotCoaches, setSlotCoaches] = useState<Coach[]>([]);
   const [selectedCoachId, setSelectedCoachId] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
+
+  const availabilityForDay = availability?.court_id === court.court_id
+    && availability.operating_date === operatingDate ? availability : null;
+  const slotUnavailable = (slot: string) => !availabilityForDay
+    || availabilityForDay.status !== "Active"
+    || isSlotOccupied(slot, durationMinutes, availabilityForDay);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,12 +55,10 @@ export default function BookingModal({
           `/api/courts/${court.court_id}/availability?operatingDate=${operatingDate}`
         );
         if (!cancelled) {
-          setOccupiedIntervals(
-            avail?.occupied || avail?.occupiedIntervals || []
-          );
+          setAvailability(avail);
         }
       } catch {
-        if (!cancelled) setOccupiedIntervals([]);
+        if (!cancelled) setAvailability(null);
       }
 
       try {
@@ -89,6 +90,7 @@ export default function BookingModal({
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (slotUnavailable(selectedSlot)) return;
     if (!token) {
       onRequireLogin();
       return;
@@ -189,11 +191,7 @@ export default function BookingModal({
             </label>
             <div className="grid grid-cols-4 gap-1.5 max-h-40 overflow-y-auto p-1">
               {ARENA_SLOTS.map((slot) => {
-                const busy = isSlotOccupied(
-                  slot,
-                  durationMinutes,
-                  occupiedIntervals
-                );
+                const busy = slotUnavailable(slot);
                 return (
                   <button
                     type="button"
@@ -264,7 +262,7 @@ export default function BookingModal({
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || slotUnavailable(selectedSlot)}
             className="w-full bg-[#1298DC] hover:bg-[#0E7FB9] text-white font-extrabold py-3.5 rounded-2xl shadow-md disabled:opacity-60"
           >
             {submitting
