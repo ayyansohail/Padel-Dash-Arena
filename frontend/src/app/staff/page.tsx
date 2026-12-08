@@ -26,6 +26,7 @@ export default function StaffDeskPortalPage() {
     getKarachiOperatingDate(0)
   );
   const [schedule, setSchedule] = useState<StaffScheduleResponse | null>(null);
+  const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [pendingCash, setPendingCash] = useState<PendingCashPayment[]>([]);
   const [coaches, setCoaches] = useState<Coach[]>([]);
   const [bannerMsg, setBannerMsg] = useState<string>("");
@@ -91,6 +92,23 @@ export default function StaffDeskPortalPage() {
   useEffect(() => {
     refreshDeskData(staffToken, operatingDate);
   }, [staffToken, operatingDate, refreshDeskData]);
+
+  useEffect(() => {
+    if (!staffToken || !schedule) return;
+    const upcomingEnds = schedule.courts
+      .flatMap((court) => court.bookings)
+      .filter((booking) => booking.status === "Confirmed")
+      .map((booking) => Date.parse(booking.ends_at))
+      .filter((end) => end > currentTime);
+    if (upcomingEnds.length === 0) return;
+
+    const delay = Math.max(0, Math.min(...upcomingEnds) - Date.now());
+    const timer = window.setTimeout(
+      () => setCurrentTime(Date.now()),
+      Math.min(delay, 2_147_483_647)
+    );
+    return () => window.clearTimeout(timer);
+  }, [currentTime, schedule, staffToken]);
 
   async function handleStaffLogin(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -521,7 +539,7 @@ export default function StaffDeskPortalPage() {
                                 Paid
                               </button>
                             )}
-                          {b.status === "Confirmed" && (
+                          {b.status === "Confirmed" && Date.parse(b.ends_at) <= currentTime && (
                             <button
                               type="button"
                               onClick={() =>
